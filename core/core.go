@@ -183,7 +183,7 @@ func (c *Core) state() any {
 		jobs = append(jobs, j.snapshot())
 	}
 	return map[string]any{
-		"self":  map[string]any{"name": c.name, "platform": c.platform, "port": c.port, "addrs": localIPs(), "screen": screenSupported},
+		"self":  map[string]any{"name": c.name, "platform": c.platform, "port": c.port, "addrs": localIPs(), "screen": screenSupported()},
 		"peers": peers, "link": link, "pairing": pairing, "jobs": jobs, "notice": c.notice, "dialing": c.dialing,
 	}
 }

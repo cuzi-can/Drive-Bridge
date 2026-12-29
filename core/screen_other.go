@@ -1,12 +1,12 @@
-//go:build !windows
+//go:build android
 
 package main
 
 import "errors"
 
-// Only Windows PCs can be controlled so far.
+// Phones control PCs, not the other way round.
 
-const screenSupported = false
+func screenSupported() bool { return false }
 
 type sign struct{}
 
@@ -28,7 +28,7 @@ func inject(Monitor, InputEvent, *heldInput) {}
 
 func (*heldInput) release() {}
 
-func repeatKey(string) {}
+func (*heldInput) repeat() {}
 
 const videoRate = 60
 

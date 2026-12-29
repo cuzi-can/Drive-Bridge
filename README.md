@@ -12,7 +12,7 @@ Download the files for your devices from the [latest release](../../releases/lat
 
 **Arch Linux (64-bit Intel or AMD):** in the folder you downloaded it to, run
 
-    sudo pacman -U drivebridge-1.1-1-x86_64.pkg.tar.zst
+    sudo pacman -U drivebridge-*.pkg.tar.zst
 
 and open DriveBridge from your applications menu. It gets its own window if Chromium, Chrome, Brave, Edge or Vivaldi is installed; otherwise it opens in a browser tab. If you use a firewall, allow port 47810 for TCP and UDP.
 
@@ -26,7 +26,9 @@ and open DriveBridge from your applications menu. It gets its own window if Chro
 
 They reconnect by themselves after that.
 
-## Control a Windows PC from the phone
+## Control the PC from the phone
+
+This works with Windows, and with Linux desktops such as Hyprland and Sway. GNOME and KDE do not support it yet.
 
 This is off until you switch it on. On the PC, press **Phone control: off** at the top of the window and choose **Allow**. Then press **Control PC** on the phone.
 
@@ -37,6 +39,7 @@ This is off until you switch it on. On the PC, press **Phone control: off** at t
 - The screen is sent as video at up to 60 pictures a second. If the Wi-Fi is slow, the picture gets less sharp first.
 - A label stays on the PC's screen while it is being controlled. Click it, or **Stop** in the DriveBridge window, to switch control off.
 - Sound stays on the PC. The lock screen, administrator prompts and programs running as administrator cannot be controlled, and protected video may look black.
+- On Linux, held keys and symbols follow the US keyboard layout.
 ## Good to know
 
 - Pictures, videos, music, PDFs and text open inside the app and are streamed, not saved. **Open in app** fetches a temporary copy for other formats and removes it when DriveBridge closes.

@@ -1,12 +1,12 @@
 # Build and install from a clone of the repository:  cd packaging/arch && makepkg -si
 pkgname=drivebridge
-pkgver=1.1
+pkgver=1.4.0beta
 pkgrel=1
 pkgdesc="Browse, view, copy, move and delete files between this PC and an Android phone"
 arch=('x86_64' 'aarch64')
 url="https://github.com/cuzi-can/Drive-Bridge"
 license=('LicenseRef-unspecified')
-depends=('xdg-utils')
+depends=('xdg-utils' 'ffmpeg')
 makedepends=('go')
 optdepends=('chromium: show DriveBridge in its own window instead of a browser tab'
             'libnotify: show a message if DriveBridge cannot start')

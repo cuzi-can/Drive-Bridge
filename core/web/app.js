@@ -307,7 +307,7 @@ const cmsg = t => { if ($('#cmsg').textContent !== t) $('#cmsg').textContent = t
 
 function renderControl(s) {
   const l = s.link, name = l ? l.name : '';
-  $('#ctlopen').hidden = !(l && s.self.platform === 'android' && l.platform === 'windows');
+  $('#ctlopen').hidden = !(l && s.self.platform === 'android' && l.platform !== 'android');
   const a = $('#ctlallow');
   a.hidden = !(l && s.self.screen && l.platform === 'android');
   a.textContent = l && l.control ? 'Phone control: on' : 'Phone control: off';
@@ -326,7 +326,7 @@ $('#viewed button').onclick = act(() => api('control', { id: state.link.id, ok: 
 
 $('#ctlopen').onclick = act(async () => {
   const i = await api('screen');
-  if (!i.supported) throw Error('This PC cannot be controlled.');
+  if (!i.supported) throw Error('This PC’s desktop does not support being controlled. On Linux it works with Hyprland, Sway and similar desktops.');
   if (!i.allowed) return void await ask({ title: 'Allow this on the PC first', no: '',
     text: `On ${state.link.name}, press “Phone control: off” at the top of the DriveBridge window and choose Allow. Then press Control PC here again.` });
   Object.assign(ctl, { on: true, seq: 0, m: 0, mons: (i.monitors || []).length, w: 0, h: 0, z: 1, q: [], g: null });
@@ -600,8 +600,8 @@ function drawBar() {
 
 // ---- PC keys. Phone keyboards only say what was typed, never that a key is
 // still held, so this one is drawn here: a key is down on the PC for exactly as
-// long as a finger is on it. "f" keys are real keys, "t" ones type a character.
-const F = (s, label, w) => ({ s, label: label || s, w: w || 10 }), T = c => ({ t: c, label: c, w: 10 });
+// long as a finger is on it.
+const F = (s, label, w) => ({ s, label: label || s, w: w || 10 }), T = c => F(c);
 const letters = r => [...r].map(c => F(c.toUpperCase(), c));
 const PAGES = [[
   [F('Esc', 'Esc', 12), ...letters('1234567890')],
@@ -620,7 +620,7 @@ const ckeys = $('#ckeys'), fingersOn = new Map(), keyInfo = new WeakMap();
 let shiftOnce = false, shiftAt = 0, beat = 0;
 function drawKeys(page) {
   ckeys.replaceChildren(...PAGES[page].map(row => el('div', { className: 'krow' }, ...row.map(k => {
-    const fn = k.gap ? ' gap' : k.t || k.label.length === 1 && k.s !== 'Shift' && k.s !== 'Enter' && k.s !== 'Backspace' || k.s === 'Space' ? '' : ' fn';
+    const fn = k.gap ? ' gap' : k.label.length === 1 && k.s !== 'Shift' && k.s !== 'Enter' && k.s !== 'Backspace' || k.s === 'Space' ? '' : ' fn';
     const e = el('div', { className: 'key' + fn }, k.label || '');
     e.style.flexGrow = k.w; if (!k.gap) keyInfo.set(e, k);
     return e;
@@ -641,7 +641,7 @@ function markShift(on) {
   shiftOnce = on;
   for (const e of ckeys.querySelectorAll('.key')) if ((keyInfo.get(e) || {}).s === 'Shift') e.classList.toggle('on', on);
 }
-function liftKey(h) { h.e.classList.remove('on'); if (h.k.s) put({ t: 'lift', s: h.k.s }); if (h.shift) put({ t: 'lift', s: 'Shift' }); }
+function liftKey(h) { h.e.classList.remove('on'); put({ t: 'lift', s: h.k.s }); if (h.shift) put({ t: 'lift', s: 'Shift' }); }
 ckeys.addEventListener('touchstart', e => {
   e.preventDefault();
   for (const f of e.changedTouches) {
@@ -652,8 +652,8 @@ ckeys.addEventListener('touchstart', e => {
     const h = { e: t, k };
     if (k.s === 'Shift') shiftAt = Date.now(); else shiftAt = 0;
     // Shift tapped by itself applies to the next key, as on the phone's keyboard.
-    if (shiftOnce && k.s !== 'Shift') { markShift(false); if (k.s) { h.shift = true; put({ t: 'press', s: 'Shift' }); } }
-    if (k.s) put({ t: 'press', s: k.s }); else put({ t: 'text', s: k.t });
+    if (shiftOnce && k.s !== 'Shift') { markShift(false); h.shift = true; put({ t: 'press', s: 'Shift' }); }
+    put({ t: 'press', s: k.s });
     fingersOn.set(f.identifier, h);
   }
   if (!beat) beat = setInterval(() => { if (fingersOn.size) put({ t: 'hold' }); else { clearInterval(beat); beat = 0; } }, 400);

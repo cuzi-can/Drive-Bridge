@@ -67,10 +67,16 @@ const viewerTimeout = 6 * time.Second
 // normally says every half second that the finger is still there.
 const heldTimeout = 1500 * time.Millisecond
 
+// heldKey is a key by its code, with Shift if the character needs it.
+type heldKey struct {
+	code  uint16
+	shift bool
+}
+
 // heldInput is what the phone is keeping pressed.
 type heldInput struct {
 	buttons [2]bool
-	keys    map[string]bool
+	keys    map[string]heldKey
 	last    string // the newest key: as on a real keyboard, only that one repeats
 	since   time.Time
 }
@@ -83,7 +89,7 @@ var errNoScreen = errors.New("this PC has no screen switched on")
 // view returns the current viewer, starting one if l is allowed to.
 func (c *Core) view(l *Link) (*viewer, error) {
 	c.mu.Lock()
-	if c.link != l || !screenSupported || !c.trusted[l.id].Control {
+	if c.link != l || !screenSupported() || !c.trusted[l.id].Control {
 		c.mu.Unlock()
 		return nil, errControlOff
 	}
@@ -150,7 +156,7 @@ func (v *viewer) repeatKeys() {
 			return
 		}
 		if h := &v.held; h.last != "" && time.Since(h.since) > 500*time.Millisecond {
-			repeatKey(h.last)
+			h.repeat()
 		}
 		v.inputMu.Unlock()
 	}
@@ -174,8 +180,8 @@ func (c *Core) stopViewing(l *Link) {
 func (c *Core) allowControl(id string, on bool) {
 	c.mu.Lock()
 	t, ok := c.trusted[id]
-	if ok && t.Control != (on && screenSupported) {
-		t.Control = on && screenSupported
+	if ok && t.Control != (on && screenSupported()) {
+		t.Control = on && screenSupported()
 		c.trusted[id] = t
 		c.saveTrusted()
 	}
@@ -190,7 +196,7 @@ func (c *Core) screenRoutes(m *http.ServeMux, l *Link) {
 	c.videoRoutes(m, l)
 	m.HandleFunc("GET /screen", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
-		in := screenInfo{Supported: screenSupported, Allowed: c.trusted[l.id].Control}
+		in := screenInfo{Supported: screenSupported(), Allowed: c.trusted[l.id].Control}
 		c.mu.Unlock()
 		if in.Allowed {
 			in.Monitors, in.Video = monitors(), hasVideo()

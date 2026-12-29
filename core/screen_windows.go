@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const screenSupported = true
+func screenSupported() bool { return true }
 
 var (
 	gdi32                   = windows.NewLazySystemDLL("gdi32.dll")
@@ -298,30 +298,76 @@ func init() {
 	}
 }
 
+// keyFor finds the key for a name, or for a character on this PC's own layout, so
+// that games see a real key for symbols too.
+func keyFor(k string) (heldKey, bool) {
+	if vk := holdCodes[k]; vk != 0 {
+		return heldKey{code: vk}, true
+	}
+	r := []rune(k)
+	if len(r) != 1 || r[0] >= 0x10000 {
+		return heldKey{}, false
+	}
+	v, _, _ := vkKeyScan.Call(uintptr(r[0]))
+	if v&0xFF == 0xFF || v>>8&0xFF > 1 { // not on this layout, or it needs AltGr
+		return heldKey{}, false
+	}
+	return heldKey{code: uint16(v & 0xFF), shift: v>>8&1 != 0}, true
+}
+
+// shifted reports whether something that is held needs Shift.
+func (h *heldInput) shifted() bool {
+	if _, ok := h.keys["Shift"]; ok {
+		return true
+	}
+	for _, k := range h.keys {
+		if k.shift {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *heldInput) press(k string) {
-	vk := holdCodes[k]
-	if vk == 0 || h.keys[k] || len(h.keys) > 15 {
+	if _, down := h.keys[k]; down || len(h.keys) > 15 {
 		return
 	}
-	if h.keys == nil {
-		h.keys = map[string]bool{}
+	hk, ok := keyFor(k)
+	if !ok {
+		if r := []rune(k); len(r) == 1 && r[0] >= 32 {
+			typeRune(r[0])
+		}
+		return
 	}
-	h.keys[k] = true
+	if hk.shift && !h.shifted() {
+		key(holdCodes["Shift"], false)
+	}
+	if h.keys == nil {
+		h.keys = map[string]heldKey{}
+	}
+	h.keys[k] = hk
 	h.last, h.since = k, time.Now()
-	key(vk, false)
+	key(hk.code, false)
 }
 
 func (h *heldInput) lift(k string) {
-	if !h.keys[k] {
+	hk, down := h.keys[k]
+	if !down {
 		return
 	}
 	delete(h.keys, k)
 	if h.last == k {
 		h.last = ""
 	}
-	key(holdCodes[k], true)
+	if k != "Shift" || !h.shifted() {
+		key(hk.code, true)
+	}
+	if hk.shift && !h.shifted() {
+		key(holdCodes["Shift"], true)
+	}
 }
 
+func (h *heldInput) repeat() { key(h.keys[h.last].code, false) }
 func (h *heldInput) release() {
 	for k := range h.keys {
 		h.lift(k)
@@ -333,8 +379,6 @@ func (h *heldInput) release() {
 		}
 	}
 }
-
-func repeatKey(k string) { key(holdCodes[k], false) }
 
 // with holds the named keys down while f runs.
 func with(mods []string, f func()) {
