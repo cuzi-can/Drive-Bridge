@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"runtime"
+	"strconv"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -103,16 +105,17 @@ func monitors() []Monitor {
 
 // grabber copies the screen into memory it keeps between pictures.
 type grabber struct {
-	bmp  uintptr
-	pix  []byte
-	w, h int
+	bmp   uintptr
+	pix   []byte
+	w, h  int
+	limit int // longest side for video, which also needs even sizes
 }
 
 func (g *grabber) free() {
 	if g.bmp != 0 {
 		deleteObject.Call(g.bmp)
 	}
-	*g = grabber{}
+	*g = grabber{limit: g.limit}
 }
 
 const maxPictureWidth = 2560
@@ -126,8 +129,13 @@ func (g *grabber) grab(m Monitor) ([]byte, int, int, error) {
 	}
 	closeDesktop.Call(d)
 
+	if g.limit > 0 {
+		m.W, m.H = m.W&^1, m.H&^1
+	}
 	w, h := m.W, m.H
-	if w > maxPictureWidth {
+	if long := max(w, h); g.limit > 0 && long > g.limit {
+		w, h = (w*g.limit/long)&^1, (h*g.limit/long)&^1
+	} else if g.limit == 0 && w > maxPictureWidth {
 		w, h = maxPictureWidth, m.H*maxPictureWidth/m.W
 	}
 	runtime.LockOSThread()
@@ -251,7 +259,7 @@ func key(vk uint16, up bool) {
 		in.flags = keyUp
 	}
 	switch vk {
-	case 0x25, 0x26, 0x27, 0x28, 0x5B: // arrows and the Windows key
+	case 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B: // arrows and their neighbours, the Windows key
 		in.flags |= 1
 	}
 	sendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
@@ -269,6 +277,64 @@ func typeRune(r rune) {
 
 var keyCodes = map[string]uint16{"Backspace": 8, "Tab": 9, "Enter": 13, "Esc": 27, "Left": 0x25, "Up": 0x26, "Right": 0x27, "Down": 0x28, "Win": 0x5B}
 var modCodes = map[string]uint16{"Shift": 0x10, "Ctrl": 0x11, "Alt": 0x12, "Win": 0x5B}
+
+// holdCodes are the keys of the PC-style keyboard, which can be held down. Games
+// tell left and right Shift, Ctrl and Alt apart; these are the left ones.
+var holdCodes = map[string]uint16{"Shift": 0xA0, "Ctrl": 0xA2, "Alt": 0xA4, "Space": 0x20, "Del": 0x2E, "Caps": 0x14,
+	",": 0xBC, ".": 0xBE, "/": 0xBF, ";": 0xBA, "'": 0xDE, "-": 0xBD, "=": 0xBB, "[": 0xDB, "]": 0xDD, "\\": 0xDC, "`": 0xC0}
+
+func init() {
+	for k, vk := range keyCodes {
+		holdCodes[k] = vk
+	}
+	for c := 'A'; c <= 'Z'; c++ {
+		holdCodes[string(c)] = uint16(c)
+	}
+	for c := '0'; c <= '9'; c++ {
+		holdCodes[string(c)] = uint16(c)
+	}
+	for i := 1; i <= 12; i++ {
+		holdCodes["F"+strconv.Itoa(i)] = uint16(0x6F + i)
+	}
+}
+
+func (h *heldInput) press(k string) {
+	vk := holdCodes[k]
+	if vk == 0 || h.keys[k] || len(h.keys) > 15 {
+		return
+	}
+	if h.keys == nil {
+		h.keys = map[string]bool{}
+	}
+	h.keys[k] = true
+	h.last, h.since = k, time.Now()
+	key(vk, false)
+}
+
+func (h *heldInput) lift(k string) {
+	if !h.keys[k] {
+		return
+	}
+	delete(h.keys, k)
+	if h.last == k {
+		h.last = ""
+	}
+	key(holdCodes[k], true)
+}
+
+func (h *heldInput) release() {
+	for k := range h.keys {
+		h.lift(k)
+	}
+	for b := range h.buttons {
+		if h.buttons[b] {
+			mouse(buttonUp[b], 0, 0, 0)
+			h.buttons[b] = false
+		}
+	}
+}
+
+func repeatKey(k string) { key(holdCodes[k], false) }
 
 // with holds the named keys down while f runs.
 func with(mods []string, f func()) {
@@ -305,7 +371,7 @@ func moveTo(m Monitor, fx, fy float64) {
 	mouse(mouseMove|mouseAbs|mouseWhole, int32(x), int32(y), 0)
 }
 
-func inject(m Monitor, e InputEvent, held *[2]bool) {
+func inject(m Monitor, e InputEvent, held *heldInput) {
 	b := e.B & 1
 	switch e.T {
 	case "move":
@@ -319,12 +385,16 @@ func inject(m Monitor, e InputEvent, held *[2]bool) {
 	case "down":
 		moveTo(m, e.X, e.Y)
 		mouse(buttonDown[b], 0, 0, 0)
-		held[b] = true
+		held.buttons[b] = true
 	case "up":
-		if held[b] {
+		if held.buttons[b] {
 			mouse(buttonUp[b], 0, 0, 0)
-			held[b] = false
+			held.buttons[b] = false
 		}
+	case "press":
+		held.press(e.S)
+	case "lift":
+		held.lift(e.S)
 	case "wheel":
 		if e.DY != 0 {
 			mouse(mouseWheel, 0, 0, max(-6000, min(6000, e.DY)))
@@ -355,15 +425,6 @@ func inject(m Monitor, e InputEvent, held *[2]bool) {
 			case r >= 32:
 				typeRune(r)
 			}
-		}
-	}
-}
-
-func releaseButtons(held *[2]bool) {
-	for b := range held {
-		if held[b] {
-			mouse(buttonUp[b], 0, 0, 0)
-			held[b] = false
 		}
 	}
 }

@@ -240,6 +240,14 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Whether the gesture help was shown before; it is needed only once. */
+        @JavascriptInterface public boolean helpSeen() {
+            android.content.SharedPreferences p = getPreferences(MODE_PRIVATE);
+            boolean seen = p.getBoolean("helpSeen", false);
+            p.edit().putBoolean("helpSeen", true).apply();
+            return seen;
+        }
+
         /** The small bump that confirms a long press. */
         @JavascriptInterface public void bump() {
             main.post(new Runnable() {

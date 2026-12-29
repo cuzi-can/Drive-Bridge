@@ -33,6 +33,8 @@ This is off until you switch it on. On the PC, press **Phone control: off** at t
 - Tap to click, tap twice to double-click, hold to right-click, and drag to move things or select.
 - Two fingers up or down scroll. Pinch to zoom, and use three fingers to move the zoomed view.
 - The keyboard button opens the phone's keyboard. Ctrl, Alt, the Windows key, Tab, Esc and arrows are next to it.
+- **PC keys** opens a keyboard whose keys can be held down, several at once, as on a real PC: hold W to walk, W and Shift to run. Phone keyboards cannot do this, because they never tell an app that a key is still held.
+- The screen is sent as video at up to 60 pictures a second. If the Wi-Fi is slow, the picture gets less sharp first.
 - A label stays on the PC's screen while it is being controlled. Click it, or **Stop** in the DriveBridge window, to switch control off.
 - Sound stays on the PC. The lock screen, administrator prompts and programs running as administrator cannot be controlled, and protected video may look black.
 ## Good to know

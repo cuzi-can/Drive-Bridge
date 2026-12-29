@@ -104,3 +104,14 @@ dialog input{width:100%;margin-bottom:14px}
 #cbar button{flex:none;min-width:46px;min-height:44px;margin-right:6px;padding:0 12px;background:#222b32;border-color:#36424c;color:#eef2f5}
 #cbar button[aria-pressed=true]{background:#5cc4bf;color:#06211f;font-weight:600}
 @media(max-width:760px){.linked header strong{display:none}}
+#ckeys{flex:none;background:#000;padding:4px 3px 6px;touch-action:none;user-select:none;-webkit-user-select:none}
+.krow{display:flex;justify-content:center}
+.key{flex:10 1 0;min-width:0;height:44px;margin:3px;border-radius:7px;background:#2c2c2e;color:#fff;display:flex;align-items:center;justify-content:center;font-size:19px;overflow:hidden}
+.key.fn{background:#19191b;font-size:14px}
+.key.gap{background:none}
+.key.on{background:#5cc4bf;color:#06211f}
+@media(max-height:500px) and (orientation:landscape){
+ #ckeys{position:absolute;left:0;right:0;bottom:0;background:none;padding:0 4px 4px;pointer-events:none}
+ .key{height:36px;pointer-events:auto;background:#2c2c2eb0;text-shadow:0 0 3px #000}.key.fn{background:#19191bc0}.key.gap{pointer-events:none}
+ #control.keys #cbar{order:-1}
+}

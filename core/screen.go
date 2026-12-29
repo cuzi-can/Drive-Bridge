@@ -24,7 +24,7 @@ type Monitor struct {
 }
 
 type InputEvent struct {
-	T  string   `json:"t"` // move click down up wheel key text
+	T  string   `json:"t"` // move click down up wheel key text press lift hold
 	X  float64  `json:"x"` // 0 to 1 across the monitor
 	Y  float64  `json:"y"`
 	B  int      `json:"b"` // 0 left, 1 right
@@ -38,6 +38,7 @@ type screenInfo struct {
 	Supported bool      `json:"supported"`
 	Allowed   bool      `json:"allowed"`
 	Monitors  []Monitor `json:"monitors"`
+	Video     bool      `json:"video"`
 }
 
 // viewer is a phone that is using this PC's screen right now.
@@ -48,7 +49,9 @@ type viewer struct {
 
 	inputMu sync.Mutex
 	ended   bool
-	held    [2]bool // mouse buttons kept down by a drag
+	held    heldInput
+	stream  *stream
+	lastIn  time.Time
 
 	frameMu sync.Mutex
 	grab    grabber
@@ -60,7 +63,22 @@ type viewer struct {
 
 const viewerTimeout = 6 * time.Second
 
+// heldTimeout is how long a key stays down without a word from the phone, which
+// normally says every half second that the finger is still there.
+const heldTimeout = 1500 * time.Millisecond
+
+// heldInput is what the phone is keeping pressed.
+type heldInput struct {
+	buttons [2]bool
+	keys    map[string]bool
+	last    string // the newest key: as on a real keyboard, only that one repeats
+	since   time.Time
+}
+
+func (h *heldInput) empty() bool { return h.buttons == [2]bool{} && len(h.keys) == 0 }
+
 var errControlOff = errors.New("control is switched off on the PC")
+var errNoScreen = errors.New("this PC has no screen switched on")
 
 // view returns the current viewer, starting one if l is allowed to.
 func (c *Core) view(l *Link) (*viewer, error) {
@@ -76,6 +94,7 @@ func (c *Core) view(l *Link) (*viewer, error) {
 		v.sign = showSign(l.name+" is controlling this PC", func() { c.allowControl(l.id, false) })
 		c.viewer = v
 		go c.watchViewer(v)
+		go v.repeatKeys()
 	}
 	v.last = time.Now()
 	c.mu.Unlock()
@@ -93,6 +112,11 @@ func (c *Core) watchViewer(v *viewer) {
 			c.viewer = nil
 		}
 		c.mu.Unlock()
+		v.inputMu.Lock()
+		if !v.held.empty() && time.Since(v.lastIn) > heldTimeout {
+			v.held.release() // the phone has gone quiet with something held down
+		}
+		v.inputMu.Unlock()
 		if over {
 			v.end()
 			c.changed()
@@ -106,7 +130,7 @@ func (v *viewer) end() {
 	v.inputMu.Lock()
 	if !v.ended {
 		v.ended = true
-		releaseButtons(&v.held)
+		v.held.release()
 		v.sign.close()
 	}
 	v.inputMu.Unlock()
@@ -114,6 +138,22 @@ func (v *viewer) end() {
 	v.grab.free()
 	v.prev = nil
 	v.frameMu.Unlock()
+}
+
+// repeatKeys does what the keyboard itself does on a PC: a key that is held
+// down is sent again and again after a short wait.
+func (v *viewer) repeatKeys() {
+	for range time.Tick(33 * time.Millisecond) {
+		v.inputMu.Lock()
+		if v.ended {
+			v.inputMu.Unlock()
+			return
+		}
+		if h := &v.held; h.last != "" && time.Since(h.since) > 500*time.Millisecond {
+			repeatKey(h.last)
+		}
+		v.inputMu.Unlock()
+	}
 }
 
 // stopViewing ends the current session, if any, at once.
@@ -147,12 +187,13 @@ func (c *Core) allowControl(id string, on bool) {
 }
 
 func (c *Core) screenRoutes(m *http.ServeMux, l *Link) {
+	c.videoRoutes(m, l)
 	m.HandleFunc("GET /screen", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		in := screenInfo{Supported: screenSupported, Allowed: c.trusted[l.id].Control}
 		c.mu.Unlock()
 		if in.Allowed {
-			in.Monitors = monitors()
+			in.Monitors, in.Video = monitors(), hasVideo()
 		}
 		reply(w, in, nil)
 	})
@@ -196,6 +237,7 @@ func (c *Core) screenRoutes(m *http.ServeMux, l *Link) {
 		if v.ended {
 			err = errControlOff
 		} else {
+			v.lastIn = time.Now()
 			for _, e := range q.Ev {
 				inject(mons[q.M], e, &v.held)
 			}
@@ -221,7 +263,7 @@ func (v *viewer) frame(gone <-chan struct{}, mon int, have uint32) ([]byte, erro
 	defer v.frameMu.Unlock()
 	mons := monitors()
 	if len(mons) == 0 {
-		return nil, errors.New("this PC has no screen switched on")
+		return nil, errNoScreen
 	}
 	if mon < 0 || mon >= len(mons) {
 		mon = 0

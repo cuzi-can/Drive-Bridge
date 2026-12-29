@@ -334,20 +334,107 @@ $('#ctlopen').onclick = act(async () => {
   $('#control').hidden = false;
   drawBar();
   if (window.Android && Android.control) Android.control(true);
-  let seen; try { seen = localStorage.ctlHint; localStorage.ctlHint = 1; } catch (e) { }
+  let seen = window.Android && Android.helpSeen && Android.helpSeen();
   if (!seen) await ask({ title: 'How to control the PC', no: '', text: 'Tap to click, twice to double-click.\nHold to right-click.\nDrag to move things or select.\nTwo fingers up or down to scroll.\nPinch to zoom, three fingers to move the zoomed view.' });
-  if (ctl.on) frames();
+  ctl.video = !!i.video && typeof VideoDecoder === 'function';
+  if (ctl.on) stream();
 });
 function closeControl() {
   if (!ctl.on) return;
+  letGo(); showKeys(false);
   ctl.on = false; ctl.run++; clearTimeout(ctl.hold);
+  if (ctl.abort) ctl.abort.abort();
   $('#control').hidden = true; ctext.blur(); cmsg('');
   if (window.Android && Android.control) Android.control(false);
   api('screenstop', {}).catch(() => { });
 }
 
-async function frames() {
+// Shows the screen as video, or as separate pictures where that is not possible.
+async function stream() {
   const run = ++ctl.run, live = () => ctl.on && ctl.run === run;
+  if (ctl.abort) ctl.abort.abort();
+  ctl.seq = 0;
+  cmsg('Connecting to the screen…');
+  let fails = 0;
+  while (live() && ctl.video) {
+    if (document.hidden) { await pause(300); continue; }
+    try { await watch(live, () => { fails = 0; }); } catch (e) {
+      if (!live()) return;
+      if (document.hidden) continue;
+      cmsg(e.message.replace(/^./, c => c.toUpperCase()) + '.');
+      // Decoding that keeps failing means this phone cannot do it.
+      if (e.decoder && ++fails > 2) ctl.video = false;
+      await pause(e.decoder ? 100 : 1000);
+    }
+  }
+  if (live()) frames(live);
+}
+async function watch(live, good) {
+  const abort = ctl.abort = new AbortController();
+  const hide = () => { if (document.hidden) abort.abort(); };
+  document.addEventListener('visibilitychange', hide);
+  let dec = null, failed = null, seen = 0, telling = false, ready = false;
+  const tell = async n => {
+    seen = Math.max(seen, n);
+    if (telling) return;
+    telling = true;
+    try { for (let done = 0; done < seen && live();) { done = seen; await fetch('/api/seen?n=' + done); } } catch (e) { }
+    telling = false;
+  };
+  const show = f => {
+    if (live()) {
+      const w = f.displayWidth, h = f.displayHeight;
+      if (w !== ctl.w || h !== ctl.h) { cscreen.width = ctl.w = w; cscreen.height = ctl.h = h; ctl.z = 1; place(); }
+      cdraw.drawImage(f, 0, 0);
+      if (!ready) { ready = true; good(); }
+      cmsg('');
+      ctl.shown = (ctl.shown || 0) + 1;
+    }
+    const n = f.timestamp / 1000;
+    f.close();
+    tell(n);
+  };
+  try {
+    const r = await fetch('/api/video?m=' + ctl.m, { signal: abort.signal });
+    if (!r.ok) throw Error((await r.json()).error);
+    const rd = r.body.getReader();
+    let buf = new Uint8Array(1 << 20), have = 0;
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (failed) throw failed;
+      if (done) throw Error(live() ? 'the PC stopped sending its screen' : '');
+      if (have + value.length > buf.length) { const b = new Uint8Array((have + value.length) * 2); b.set(buf.subarray(0, have)); buf = b; }
+      buf.set(value, have); have += value.length;
+      let at = 0;
+      while (have - at >= 4) {
+        const v = new DataView(buf.buffer, at), len = v.getUint32(0);
+        if (have - at < 4 + len) break;
+        const n = v.getUint32(4), kind = v.getUint8(8), data = buf.slice(at + 13, at + 4 + len);
+        if (kind === 3) tell(n);
+        else if (kind === 2) { const t = new TextDecoder().decode(data); cmsg(t.replace(/^./, c => c.toUpperCase()) + '.'); tell(n); } else {
+          if (kind === 1) {
+            if (dec) dec.close();
+            dec = new VideoDecoder({ output: show, error: () => { failed = Object.assign(Error('the video was interrupted'), { decoder: true }); abort.abort(); } });
+            const hex = i => data[i].toString(16).padStart(2, '0');
+            let s = 0; while (s < 200 && !(data[s] === 0 && data[s + 1] === 0 && data[s + 2] === 1 && (data[s + 3] & 31) === 7)) s++;
+            dec.configure({ codec: 'avc1.' + hex(s + 4) + hex(s + 5) + hex(s + 6), codedWidth: v.getUint16(9), codedHeight: v.getUint16(11), optimizeForLatency: true, hardwareAcceleration: ctl.accel || 'no-preference',
+              colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } });
+          }
+          if (dec) dec.decode(new EncodedVideoChunk({ type: kind === 1 ? 'key' : 'delta', timestamp: n * 1000, data }));
+        }
+        at += 4 + len;
+      }
+      if (at) { buf.copyWithin(0, at, have); have -= at; }
+    }
+  } catch (e) { throw failed || e; } finally {
+    abort.abort();
+    document.removeEventListener('visibilitychange', hide);
+    if (dec && dec.state !== 'closed') dec.close();
+  }
+}
+
+
+async function frames(live) {
   let drawing = Promise.resolve();
   cmsg('Connecting to the screen…');
   while (live()) {
@@ -409,7 +496,7 @@ const useMods = () => { const m = [...ctl.mods]; if (m.length) { ctl.mods.clear(
 const box = () => cview.getBoundingClientRect();
 const spot = (x, y) => { const s = scale(); return { x: Math.min(1, Math.max(0, (x - ctl.x) / (ctl.w * s))), y: Math.min(1, Math.max(0, (y - ctl.y) / (ctl.h * s))) }; };
 function fingers(e) {
-  const b = box(), t = [...e.touches].map(f => [f.clientX - b.left, f.clientY - b.top]);
+  const b = box(), t = [...e.targetTouches].map(f => [f.clientX - b.left, f.clientY - b.top]);
   const x = t.reduce((a, f) => a + f[0], 0) / t.length, y = t.reduce((a, f) => a + f[1], 0) / t.length;
   return { n: t.length, x, y, d: t.length > 1 ? Math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]) : 0 };
 }
@@ -434,7 +521,7 @@ cview.addEventListener('touchstart', e => {
 cview.addEventListener('touchmove', e => {
   e.preventDefault();
   const g = ctl.g;
-  if (!g || !e.touches.length) return;
+  if (!g || !e.targetTouches.length) return;
   const f = fingers(e);
   if (g.k === 'tap' && Math.hypot(f.x - g.x, f.y - g.y) > 10) { clearTimeout(ctl.hold); g.k = 'drag'; put({ t: 'down', ...spot(g.x, g.y) }); }
   if (g.k === 'drag') return put({ t: 'move', ...spot(f.x, f.y) });
@@ -466,7 +553,7 @@ function lift(e) {
     ctl.tap = { x: at.x, y: at.y, t: now };
     put({ t: 'click', ...spot(at.x, at.y), m: useMods() });
   }
-  if (e.touches.length) g.k = 'done'; else ctl.g = null;
+  if (e.targetTouches.length) g.k = 'done'; else ctl.g = null;
 }
 cview.addEventListener('touchend', lift, { passive: false });
 cview.addEventListener('touchcancel', lift, { passive: false });
@@ -502,12 +589,88 @@ function drawBar() {
   const mod = m => b(m, () => { ctl.mods.has(m) ? ctl.mods.delete(m) : ctl.mods.add(m); drawBar(); }, m, ctl.mods.has(m));
   const bar = $('#cbar'), at = bar.scrollLeft;
   bar.replaceChildren(...[b('✕', closeControl, 'Stop controlling'),
-    b('⌨', () => { ctext.blur(); resetText(); ctext.focus(); }, 'Keyboard'),
-    ctl.mons > 1 ? b(`Screen ${ctl.m + 1}`, () => { ctl.m = (ctl.m + 1) % ctl.mons; ctl.seq = 0; ctl.q = []; drawBar(); }, 'Next screen') : null,
-    mod('Ctrl'), mod('Alt'), k('Win', 'Win', 'Windows key'), k('Tab', 'Tab'), k('Esc', 'Esc'),
-    k('←', 'Left'), k('↑', 'Up'), k('↓', 'Down'), k('→', 'Right')].filter(Boolean));
+    b('⌨', () => { showKeys(false); ctext.blur(); resetText(); ctext.focus(); }, 'Keyboard'),
+    b('PC keys', () => showKeys($('#ckeys').hidden), 'PC keys that can be held down', !$('#ckeys').hidden),
+    ctl.mons > 1 ? b(`Screen ${ctl.m + 1}`, () => { letGo(); ctl.m = (ctl.m + 1) % ctl.mons; ctl.q = []; drawBar(); stream(); }, 'Next screen') : null,
+    ...($('#ckeys').hidden ? [mod('Ctrl'), mod('Alt')] : []), k('Win', 'Win', 'Windows key'), ...($('#ckeys').hidden ? [k('Tab', 'Tab'), k('Esc', 'Esc'),
+      k('←', 'Left'), k('↑', 'Up'), k('↓', 'Down'), k('→', 'Right')] : [])].filter(Boolean));
   bar.scrollLeft = at;
 }
+
+
+// ---- PC keys. Phone keyboards only say what was typed, never that a key is
+// still held, so this one is drawn here: a key is down on the PC for exactly as
+// long as a finger is on it. "f" keys are real keys, "t" ones type a character.
+const F = (s, label, w) => ({ s, label: label || s, w: w || 10 }), T = c => ({ t: c, label: c, w: 10 });
+const letters = r => [...r].map(c => F(c.toUpperCase(), c));
+const PAGES = [[
+  [F('Esc', 'Esc', 12), ...letters('1234567890')],
+  [F('Tab', 'Tab', 12), ...letters('qwertyuiop')],
+  [{ gap: 1, w: 5 }, ...letters('asdfghjkl'), F('Enter', '↵', 16)],
+  [F('Shift', '⇧', 15), ...letters('zxcvbnm'), F('Up', '↑'), F('Backspace', '⌫', 14)],
+  [F('Ctrl', 'Ctrl', 13), F('Alt', 'Alt', 11), { page: 1, label: '!#1', w: 12 }, F('Space', ' ', 40), F(','), F('.'), F('Left', '←'), F('Down', '↓'), F('Right', '→')],
+], [
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(i => F('F' + i)),
+  [...'!@#$%^&*()'].map(T),
+  [...'-_=+[]{}\\|'].map(T),
+  [F('Shift', '⇧', 15), ...[...';:\'"/?~`'].map(T), F('Backspace', '⌫', 14)],
+  [F('Ctrl', 'Ctrl', 13), F('Alt', 'Alt', 11), { page: 0, label: 'abc', w: 12 }, F('Space', ' ', 34), T('<'), T('>'), F('Del', 'Del', 12), F('Enter', '↵', 14)],
+]];
+const ckeys = $('#ckeys'), fingersOn = new Map(), keyInfo = new WeakMap();
+let shiftOnce = false, shiftAt = 0, beat = 0;
+function drawKeys(page) {
+  ckeys.replaceChildren(...PAGES[page].map(row => el('div', { className: 'krow' }, ...row.map(k => {
+    const fn = k.gap ? ' gap' : k.t || k.label.length === 1 && k.s !== 'Shift' && k.s !== 'Enter' && k.s !== 'Backspace' || k.s === 'Space' ? '' : ' fn';
+    const e = el('div', { className: 'key' + fn }, k.label || '');
+    e.style.flexGrow = k.w; if (!k.gap) keyInfo.set(e, k);
+    return e;
+  }))));
+}
+function showKeys(on) {
+  if (on === !ckeys.hidden) return;
+  letGo();
+  if (on) { ctext.blur(); ctl.mods.clear(); drawKeys(0); }
+  ckeys.hidden = !on; $('#control').classList.toggle('keys', on);
+  if (ctl.on) { drawBar(); place(); }
+}
+function letGo() {
+  for (const [id, h] of fingersOn) { fingersOn.delete(id); liftKey(h); }
+  if (shiftOnce) markShift(false);
+}
+function markShift(on) {
+  shiftOnce = on;
+  for (const e of ckeys.querySelectorAll('.key')) if ((keyInfo.get(e) || {}).s === 'Shift') e.classList.toggle('on', on);
+}
+function liftKey(h) { h.e.classList.remove('on'); if (h.k.s) put({ t: 'lift', s: h.k.s }); if (h.shift) put({ t: 'lift', s: 'Shift' }); }
+ckeys.addEventListener('touchstart', e => {
+  e.preventDefault();
+  for (const f of e.changedTouches) {
+    const t = f.target.closest('.key'), k = t && keyInfo.get(t);
+    if (!k) continue;
+    if (k.page !== undefined) { letGo(); drawKeys(k.page); return; }
+    t.classList.add('on');
+    const h = { e: t, k };
+    if (k.s === 'Shift') shiftAt = Date.now(); else shiftAt = 0;
+    // Shift tapped by itself applies to the next key, as on the phone's keyboard.
+    if (shiftOnce && k.s !== 'Shift') { markShift(false); if (k.s) { h.shift = true; put({ t: 'press', s: 'Shift' }); } }
+    if (k.s) put({ t: 'press', s: k.s }); else put({ t: 'text', s: k.t });
+    fingersOn.set(f.identifier, h);
+  }
+  if (!beat) beat = setInterval(() => { if (fingersOn.size) put({ t: 'hold' }); else { clearInterval(beat); beat = 0; } }, 400);
+}, { passive: false });
+function keysUp(e) {
+  e.preventDefault();
+  for (const f of e.changedTouches) {
+    const h = fingersOn.get(f.identifier);
+    if (!h) continue;
+    fingersOn.delete(f.identifier); liftKey(h);
+    if (h.k.s === 'Shift') markShift(!shiftOnce && shiftAt > 0 && Date.now() - shiftAt < 300 && e.type === 'touchend');
+  }
+}
+ckeys.addEventListener('touchend', keysUp, { passive: false });
+ckeys.addEventListener('touchcancel', keysUp, { passive: false });
+ckeys.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('visibilitychange', () => { if (document.hidden && ctl.on) letGo(); });
 
 // ---- connection
 let linkId = null, pairCode = null;

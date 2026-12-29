@@ -20,7 +20,7 @@ core armeabi-v7a arm armv7a-linux-androideabi26-clang
 core x86_64 amd64 x86_64-linux-android26-clang
 aapt2 compile --dir res -o "$B/res.zip"
 aapt2 link -o "$B/a.apk" -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java "$B/gen" \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 3 --version-name 1.3.0 "$B/res.zip"
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 4 --version-name 1.4.0 "$B/res.zip"
 javac -Xlint:-options --release 8 -cp "$ANDROID_JAR" -d "$B/classes" $(find src "$B/gen" -name '*.java')
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/classes.dex" "$B/classes"
 (cd "$B" && zip -q -9 -r a.apk classes.dex lib)

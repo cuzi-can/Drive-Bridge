@@ -248,6 +248,43 @@ func (c *Core) serveUI() (string, error) {
 		w.Header().Set("Cache-Control", "no-store")
 		io.Copy(w, res.Body)
 	})
+	m.HandleFunc("GET /api/seen", func(w http.ResponseWriter, r *http.Request) {
+		s, err := c.side("remote")
+		var out any
+		if err == nil {
+			err = s.(remoteSide).json(r.Context(), "GET", "/screen/seen", url.Values{"n": {r.FormValue("n")}}, nil, 0, &out)
+		}
+		reply(w, out, err)
+	})
+	m.HandleFunc("GET /api/video", func(w http.ResponseWriter, r *http.Request) {
+		s, err := c.side("remote")
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		res, err := s.(remoteSide).do(r.Context(), "GET", "/screen/video", url.Values{"m": {r.FormValue("m")}}, nil, 0, nil)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		defer res.Body.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		rc := http.NewResponseController(w)
+		b := make([]byte, 256<<10)
+		for {
+			n, err := res.Body.Read(b)
+			if n > 0 {
+				if _, e := w.Write(b[:n]); e != nil || rc.Flush() != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
 	m.HandleFunc("GET /api/list", func(w http.ResponseWriter, r *http.Request) {
 		s, err := c.side(r.FormValue("side"))
 		var l Listing
