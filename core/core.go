@@ -18,6 +18,7 @@ import (
 )
 
 type Trusted struct {
+	Control  bool   `json:"control,omitempty"` // may see and use this PC's screen
 	Name     string `json:"name"`
 	Platform string `json:"platform"`
 	Addr     string `json:"addr"`
@@ -57,6 +58,7 @@ type Core struct {
 	paused  bool
 	dialing bool
 	notice  string
+	viewer  *viewer
 	jobs    []*Job
 	jobSeq  int
 	subs    map[chan struct{}]bool
@@ -169,7 +171,8 @@ func (c *Core) state() any {
 	}
 	var link any
 	if c.link != nil {
-		link = map[string]string{"id": c.link.id, "name": c.link.name, "platform": c.link.platform}
+		link = map[string]any{"id": c.link.id, "name": c.link.name, "platform": c.link.platform,
+			"control": c.trusted[c.link.id].Control, "viewing": c.viewer != nil}
 	}
 	var pairing any
 	if c.pairing != nil {
@@ -180,7 +183,7 @@ func (c *Core) state() any {
 		jobs = append(jobs, j.snapshot())
 	}
 	return map[string]any{
-		"self":  map[string]any{"name": c.name, "platform": c.platform, "port": c.port, "addrs": localIPs()},
+		"self":  map[string]any{"name": c.name, "platform": c.platform, "port": c.port, "addrs": localIPs(), "screen": screenSupported},
 		"peers": peers, "link": link, "pairing": pairing, "jobs": jobs, "notice": c.notice, "dialing": c.dialing,
 	}
 }

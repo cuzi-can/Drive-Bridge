@@ -26,6 +26,15 @@ and open DriveBridge from your applications menu. It gets its own window if Chro
 
 They reconnect by themselves after that.
 
+## Control a Windows PC from the phone
+
+This is off until you switch it on. On the PC, press **Phone control: off** at the top of the window and choose **Allow**. Then press **Control PC** on the phone.
+
+- Tap to click, tap twice to double-click, hold to right-click, and drag to move things or select.
+- Two fingers up or down scroll. Pinch to zoom, and use three fingers to move the zoomed view.
+- The keyboard button opens the phone's keyboard. Ctrl, Alt, the Windows key, Tab, Esc and arrows are next to it.
+- A label stays on the PC's screen while it is being controlled. Click it, or **Stop** in the DriveBridge window, to switch control off.
+- Sound stays on the PC. The lock screen, administrator prompts and programs running as administrator cannot be controlled, and protected video may look black.
 ## Good to know
 
 - Pictures, videos, music, PDFs and text open inside the app and are streamed, not saved. **Open in app** fetches a temporary copy for other formats and removes it when DriveBridge closes.

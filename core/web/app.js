@@ -299,6 +299,216 @@ function jobsChanged() {
   }));
 }
 
+// ---- PC screen on the phone
+const ctl = { on: false, run: 0, m: 0, mons: 1, seq: 0, w: 0, h: 0, z: 1, x: 0, y: 0, q: [], busy: false, mods: new Set() };
+const cview = $('#cview'), cscreen = $('#cscreen'), ctext = $('#ctext'), cdraw = cscreen.getContext('2d');
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const cmsg = t => { if ($('#cmsg').textContent !== t) $('#cmsg').textContent = t; };
+
+function renderControl(s) {
+  const l = s.link, name = l ? l.name : '';
+  $('#ctlopen').hidden = !(l && s.self.platform === 'android' && l.platform === 'windows');
+  const a = $('#ctlallow');
+  a.hidden = !(l && s.self.screen && l.platform === 'android');
+  a.textContent = l && l.control ? 'Phone control: on' : 'Phone control: off';
+  a.setAttribute('aria-pressed', !!(l && l.control));
+  $('#viewed').hidden = !(l && l.viewing);
+  $('#viewed span').textContent = name + ' is viewing and controlling this PC.';
+  if (!l && ctl.on) closeControl();
+}
+$('#ctlallow').onclick = act(async () => {
+  const l = state.link;
+  if (l.control) return api('control', { id: l.id, ok: false });
+  if (await ask({ title: `Let ${l.name} control this PC?`, yes: 'Allow', no: 'Not now',
+    text: `${l.name} will be able to see everything on this screen and use the mouse and keyboard, whenever it is connected.\n\nA label stays on screen while it does. You can switch this off at any time.` })) await api('control', { id: l.id, ok: true });
+});
+$('#viewed button').onclick = act(() => api('control', { id: state.link.id, ok: false }));
+
+$('#ctlopen').onclick = act(async () => {
+  const i = await api('screen');
+  if (!i.supported) throw Error('This PC cannot be controlled.');
+  if (!i.allowed) return void await ask({ title: 'Allow this on the PC first', no: '',
+    text: `On ${state.link.name}, press “Phone control: off” at the top of the DriveBridge window and choose Allow. Then press Control PC here again.` });
+  Object.assign(ctl, { on: true, seq: 0, m: 0, mons: (i.monitors || []).length, w: 0, h: 0, z: 1, q: [], g: null });
+  ctl.mods.clear();
+  $('#control').hidden = false;
+  drawBar();
+  if (window.Android && Android.control) Android.control(true);
+  let seen; try { seen = localStorage.ctlHint; localStorage.ctlHint = 1; } catch (e) { }
+  if (!seen) await ask({ title: 'How to control the PC', no: '', text: 'Tap to click, twice to double-click.\nHold to right-click.\nDrag to move things or select.\nTwo fingers up or down to scroll.\nPinch to zoom, three fingers to move the zoomed view.' });
+  if (ctl.on) frames();
+});
+function closeControl() {
+  if (!ctl.on) return;
+  ctl.on = false; ctl.run++; clearTimeout(ctl.hold);
+  $('#control').hidden = true; ctext.blur(); cmsg('');
+  if (window.Android && Android.control) Android.control(false);
+  api('screenstop', {}).catch(() => { });
+}
+
+async function frames() {
+  const run = ++ctl.run, live = () => ctl.on && ctl.run === run;
+  let drawing = Promise.resolve();
+  cmsg('Connecting to the screen…');
+  while (live()) {
+    if (document.hidden) { await pause(300); continue; }
+    try {
+      const r = await fetch('/api/frame?' + q({ m: ctl.m, seq: ctl.seq }));
+      if (!r.ok) throw Error((await r.json()).error);
+      const b = await r.arrayBuffer();
+      await drawing;
+      if (!live()) return;
+      ctl.seq = new DataView(b).getUint32(0);
+      drawing = drawFrame(b, live).then(() => { if (live()) cmsg(''); }, () => { ctl.seq = 0; });
+    } catch (e) {
+      if (!live()) return;
+      cmsg(e.message.replace(/^./, c => c.toUpperCase()) + '.'); ctl.seq = 0;
+      await pause(1000);
+    }
+  }
+}
+async function drawFrame(b, live) {
+  const d = new DataView(b), w = d.getUint16(4), h = d.getUint16(6), parts = [];
+  for (let n = d.getUint16(8), p = 10; n > 0; n--) {
+    const len = d.getUint32(p + 8);
+    parts.push([d.getUint16(p), d.getUint16(p + 2), createImageBitmap(new Blob([new Uint8Array(b, p + 12, len)], { type: 'image/jpeg' }))]);
+    p += 12 + len;
+  }
+  const pics = await Promise.all(parts.map(x => x[2]));
+  if (!live()) return;
+  if (w !== ctl.w || h !== ctl.h) { cscreen.width = ctl.w = w; cscreen.height = ctl.h = h; ctl.z = 1; place(); }
+  pics.forEach((p, i) => { cdraw.drawImage(p, parts[i][0], parts[i][1]); p.close(); });
+}
+
+const scale = () => ctl.w ? Math.min(cview.clientWidth / ctl.w, cview.clientHeight / ctl.h) * ctl.z : 1;
+function place() {
+  const s = scale(), fit = (at, size, room) => size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, at));
+  ctl.x = fit(ctl.x, ctl.w * s, cview.clientWidth); ctl.y = fit(ctl.y, ctl.h * s, cview.clientHeight);
+  cscreen.style.transform = `translate(${ctl.x}px,${ctl.y}px) scale(${s})`;
+}
+addEventListener('resize', () => { if (ctl.on) place(); });
+
+// Events go out one batch at a time, so they always arrive in order.
+function put(e) {
+  const last = ctl.q[ctl.q.length - 1];
+  if (last && last.t === 'move' && e.t === 'move') ctl.q.pop();
+  if (last && last.t === 'wheel' && e.t === 'wheel') { last.dx += e.dx; last.dy += e.dy; } else ctl.q.push(e);
+  flush();
+}
+async function flush() {
+  if (ctl.busy) return;
+  ctl.busy = true;
+  while (ctl.on && ctl.q.length) {
+    try { await api('input', { m: ctl.m, ev: ctl.q.splice(0) }); } catch (e) { ctl.q = []; }
+  }
+  ctl.busy = false;
+}
+const useMods = () => { const m = [...ctl.mods]; if (m.length) { ctl.mods.clear(); drawBar(); } return m; };
+
+// ---- touch
+const box = () => cview.getBoundingClientRect();
+const spot = (x, y) => { const s = scale(); return { x: Math.min(1, Math.max(0, (x - ctl.x) / (ctl.w * s))), y: Math.min(1, Math.max(0, (y - ctl.y) / (ctl.h * s))) }; };
+function fingers(e) {
+  const b = box(), t = [...e.touches].map(f => [f.clientX - b.left, f.clientY - b.top]);
+  const x = t.reduce((a, f) => a + f[0], 0) / t.length, y = t.reduce((a, f) => a + f[1], 0) / t.length;
+  return { n: t.length, x, y, d: t.length > 1 ? Math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]) : 0 };
+}
+cview.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (!ctl.w) return;
+  const f = fingers(e), old = ctl.g;
+  clearTimeout(ctl.hold);
+  if (f.n === 1) {
+    const g = ctl.g = { k: 'tap', x: f.x, y: f.y };
+    ctl.hold = setTimeout(() => {
+      if (ctl.g !== g || g.k !== 'tap') return;
+      g.k = 'done'; put({ t: 'click', b: 1, ...spot(g.x, g.y), m: useMods() });
+      if (window.Android && Android.bump) Android.bump();
+    }, 550);
+    return;
+  }
+  if (old && old.k === 'drag') put({ t: 'up' });
+  if (old && old.k === 'done') return;
+  ctl.g = { k: f.n > 2 ? 'pan' : 'two', x: f.x, y: f.y, lx: f.x, ly: f.y, d: f.d, z: ctl.z, cx: (f.x - ctl.x) / scale(), cy: (f.y - ctl.y) / scale(), ax: 0, ay: 0 };
+}, { passive: false });
+cview.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const g = ctl.g;
+  if (!g || !e.touches.length) return;
+  const f = fingers(e);
+  if (g.k === 'tap' && Math.hypot(f.x - g.x, f.y - g.y) > 10) { clearTimeout(ctl.hold); g.k = 'drag'; put({ t: 'down', ...spot(g.x, g.y) }); }
+  if (g.k === 'drag') return put({ t: 'move', ...spot(f.x, f.y) });
+  if (f.n < 2) return;
+  if (g.k === 'two') {
+    if (Math.abs(f.d - g.d) > 24) g.k = 'pinch';
+    else if (Math.hypot(f.x - g.x, f.y - g.y) > 12) { g.k = 'scroll'; put({ t: 'move', ...spot(g.x, g.y) }); }
+  }
+  if (g.k === 'pinch' || g.k === 'pan') {
+    if (g.k === 'pinch') ctl.z = Math.min(8, Math.max(1, g.z * f.d / g.d));
+    ctl.x = f.x - g.cx * scale(); ctl.y = f.y - g.cy * scale(); place();
+  } else if (g.k === 'scroll') {
+    g.ax += (g.lx - f.x) * 2; g.ay += (f.y - g.ly) * 2;
+    const dx = Math.trunc(g.ax / 40) * 40, dy = Math.trunc(g.ay / 40) * 40;
+    g.ax -= dx; g.ay -= dy;
+    if (dx || dy) put({ t: 'wheel', dx, dy });
+  }
+  g.lx = f.x; g.ly = f.y;
+}, { passive: false });
+function lift(e) {
+  e.preventDefault();
+  const g = ctl.g;
+  clearTimeout(ctl.hold);
+  if (!g) return;
+  if (g.k === 'drag') put({ t: 'up' });
+  if (g.k === 'tap' && e.type === 'touchend') {
+    // The second tap of a pair lands where the first did, or Windows would see two single clicks.
+    const p = ctl.tap, now = Date.now(), at = p && now - p.t < 450 && Math.hypot(p.x - g.x, p.y - g.y) < 32 ? p : g;
+    ctl.tap = { x: at.x, y: at.y, t: now };
+    put({ t: 'click', ...spot(at.x, at.y), m: useMods() });
+  }
+  if (e.touches.length) g.k = 'done'; else ctl.g = null;
+}
+cview.addEventListener('touchend', lift, { passive: false });
+cview.addEventListener('touchcancel', lift, { passive: false });
+
+// ---- keyboard. Android keyboards change text instead of sending keys, so what
+// is typed into a hidden box is compared with what was there before. The empty
+// lines at its start give Backspace something to remove.
+const PAD = '\n'.repeat(30);
+let typed = PAD;
+function resetText() { ctext.value = typed = PAD; ctext.setSelectionRange(PAD.length, PAD.length); }
+ctext.addEventListener('input', e => {
+  const now = ctext.value;
+  let i = 0;
+  while (i < now.length && i < typed.length && now[i] === typed[i]) i++;
+  if (i && /[\ud800-\udbff]/.test(now[i - 1] || '')) i--;
+  const gone = [...typed.slice(Math.max(i, PAD.length))].length + (i < PAD.length ? 1 : 0);
+  const added = now.slice(i);
+  const padHit = i < PAD.length;
+  typed = now;
+  for (let n = 0; n < gone; n++) put({ t: 'key', s: 'Backspace' });
+  if (added && !(padHit && !added.trim())) put({ t: 'text', s: added, m: useMods() });
+  if (padHit || now.length > 2000 && !e.isComposing) resetText();
+});
+function drawBar() {
+  const b = (label, f, name, pressed) => {
+    const x = el('button', { onclick: f, 'aria-label': name || label }, label);
+    if (pressed !== undefined) x.setAttribute('aria-pressed', pressed);
+    x.onpointerdown = e => { if (document.activeElement === ctext) e.preventDefault(); }; // keep the keyboard open
+    x.onmousedown = e => e.preventDefault();
+    return x;
+  };
+  const k = (label, s, name) => b(label, () => put({ t: 'key', s, m: useMods() }), name || s);
+  const mod = m => b(m, () => { ctl.mods.has(m) ? ctl.mods.delete(m) : ctl.mods.add(m); drawBar(); }, m, ctl.mods.has(m));
+  const bar = $('#cbar'), at = bar.scrollLeft;
+  bar.replaceChildren(...[b('✕', closeControl, 'Stop controlling'),
+    b('⌨', () => { ctext.blur(); resetText(); ctext.focus(); }, 'Keyboard'),
+    ctl.mons > 1 ? b(`Screen ${ctl.m + 1}`, () => { ctl.m = (ctl.m + 1) % ctl.mons; ctl.seq = 0; ctl.q = []; drawBar(); }, 'Next screen') : null,
+    mod('Ctrl'), mod('Alt'), k('Win', 'Win', 'Windows key'), k('Tab', 'Tab'), k('Esc', 'Esc'),
+    k('←', 'Left'), k('↑', 'Up'), k('↓', 'Down'), k('→', 'Right')].filter(Boolean));
+  bar.scrollLeft = at;
+}
+
 // ---- connection
 let linkId = null, pairCode = null;
 function render(s) {
@@ -307,6 +517,8 @@ function render(s) {
   $('#status').textContent = on ? 'Connected to ' + s.link.name : s.dialing ? 'Connecting…' : 'Not connected';
   $('#status').className = on ? 'on' : '';
   $('#disconnect').hidden = !on;
+  document.body.classList.toggle('linked', on);
+  renderControl(s);
   $('#notice').hidden = !s.notice; $('#notice').textContent = s.notice;
   $('#connect').hidden = on; $('#files').hidden = !on;
   if (id !== linkId) {
@@ -344,6 +556,7 @@ es.onerror = () => { $('#status').className = ''; $('#status').textContent = 'Dr
 // The Android back button; returns true if there was something to go back from.
 window.goBack = () => {
   if ($('#dlg').open) { if (dlgDone) dlgDone(null); return true; }
+  if (ctl.on) { closeControl(); return true; }
   if (viewing) { closeView(); return true; }
   return !!(state && state.link && panes[cur].up());
 };

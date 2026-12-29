@@ -13,8 +13,11 @@
   <img src="/icon.png" alt="" width="28" height="28">
   <strong>DriveBridge</strong>
   <span id="status" role="status"></span>
+  <button id="ctlopen" class="main" hidden>Control PC</button>
+  <button id="ctlallow" aria-pressed="false" hidden></button>
   <button id="disconnect" class="quiet" hidden>Disconnect</button>
 </header>
+<div id="viewed" role="status" hidden><span></span><button class="danger">Stop</button></div>
 <div id="notice" role="alert" hidden></div>
 <main id="connect" hidden>
   <h1>Connect your other device</h1>
@@ -37,6 +40,11 @@
   <button id="vprev" aria-label="Previous file">‹</button>
   <div id="vbody"></div>
   <button id="vnext" aria-label="Next file">›</button>
+</div>
+<div id="control" role="dialog" aria-modal="true" aria-label="PC screen" hidden>
+  <div id="cview"><canvas id="cscreen"></canvas><div id="cmsg" role="status"></div></div>
+  <textarea id="ctext" aria-label="Type on the PC" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+  <div id="cbar"></div>
 </div>
 <dialog id="dlg"><form method="dialog"><h2></h2><p></p><input autocomplete="off" spellcheck="false" aria-label="Name"><div class="row"><button value="" type="button" class="no"></button><button value="ok" class="yes"></button></div></form></dialog>
 <script src="/app.js"></script>

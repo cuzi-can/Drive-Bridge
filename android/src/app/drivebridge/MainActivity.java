@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -14,8 +15,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -159,6 +162,8 @@ public class MainActivity extends Activity {
         web.destroy();
         web = null;
         loaded = null;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     }
 
     private void showWeb(String url) {
@@ -224,6 +229,24 @@ public class MainActivity extends Activity {
     }
 
     class Bridge {
+        /** While the PC's screen is shown: stay awake, and turn with the phone even if rotation is locked. */
+        @JavascriptInterface public void control(final boolean on) {
+            main.post(new Runnable() {
+                @Override public void run() {
+                    if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
+            });
+        }
+
+        /** The small bump that confirms a long press. */
+        @JavascriptInterface public void bump() {
+            main.post(new Runnable() {
+                @Override public void run() { if (web != null) web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); }
+            });
+        }
+
         /** Opens a file in another app. Returns a message if that is not possible. */
         @JavascriptInterface public String open(String path) {
             File f = new File(path);

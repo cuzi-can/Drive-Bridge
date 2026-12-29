@@ -216,7 +216,7 @@ func (c *Core) handshake(conn *tls.Conn, caller, manual bool, addr string) (err 
 	old := c.link
 	c.link = l
 	c.paused, c.notice = false, ""
-	if nt := (Trusted{you.Name, you.Platform, addr}); nt != t || !trust {
+	if nt := (Trusted{Name: you.Name, Platform: you.Platform, Addr: addr, Control: t.Control}); nt != t || !trust {
 		c.trusted[id] = nt
 		c.saveTrusted()
 	}
@@ -225,7 +225,7 @@ func (c *Core) handshake(conn *tls.Conn, caller, manual bool, addr string) (err 
 		old.sess.Close()
 	}
 	c.changed()
-	go (&http.Server{Handler: peerHandler()}).Serve(sess)
+	go (&http.Server{Handler: c.peerHandler(l)}).Serve(sess)
 	go func() {
 		<-sess.CloseChan()
 		c.mu.Lock()

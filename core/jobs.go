@@ -99,6 +99,10 @@ func (r remoteSide) do(ctx context.Context, method, path string, q url.Values, b
 		}
 		return nil, errors.New(e)
 	}
+	if res.StatusCode == http.StatusNotFound {
+		res.Body.Close()
+		return nil, errors.New("the other device needs a newer version of DriveBridge for this")
+	}
 	return res, nil
 }
 

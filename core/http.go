@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -35,8 +36,9 @@ func reply(w http.ResponseWriter, v any, err error) {
 }
 
 // peerHandler answers the paired device over the encrypted link.
-func peerHandler() http.Handler {
+func (c *Core) peerHandler(l *Link) http.Handler {
 	m := http.NewServeMux()
+	c.screenRoutes(m, l)
 	m.HandleFunc("GET /roots", func(w http.ResponseWriter, r *http.Request) { reply(w, listRoots(), nil) })
 	m.HandleFunc("GET /stat", func(w http.ResponseWriter, r *http.Request) {
 		e, err := statEntry(r.FormValue("path"))
@@ -221,6 +223,31 @@ func (c *Core) serveUI() (string, error) {
 		}
 		reply(w, out, err)
 	})
+	m.HandleFunc("GET /api/screen", func(w http.ResponseWriter, r *http.Request) {
+		s, err := c.side("remote")
+		var out screenInfo
+		if err == nil {
+			err = s.(remoteSide).json(r.Context(), "GET", "/screen", nil, nil, 0, &out)
+		}
+		reply(w, out, err)
+	})
+	m.HandleFunc("GET /api/frame", func(w http.ResponseWriter, r *http.Request) {
+		s, err := c.side("remote")
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		res, err := s.(remoteSide).do(r.Context(), "GET", "/screen/frame", url.Values{"m": {r.FormValue("m")}, "seq": {r.FormValue("seq")}}, nil, 0, nil)
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		defer res.Body.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		io.Copy(w, res.Body)
+	})
 	m.HandleFunc("GET /api/list", func(w http.ResponseWriter, r *http.Request) {
 		s, err := c.side(r.FormValue("side"))
 		var l Listing
@@ -234,7 +261,8 @@ func (c *Core) serveUI() (string, error) {
 			Side, To, Dir, Path, Name, ID, Addr string
 			Paths                               []string
 			Move, OK                            bool
-			Job                                 int
+			Job, M                              int
+			Ev                                  []InputEvent
 			Op                                  Op
 		}
 		// A custom header cannot be sent by another website.
@@ -253,6 +281,18 @@ func (c *Core) serveUI() (string, error) {
 			c.disconnect(true)
 		case "forget":
 			c.forget(q.ID)
+		case "control":
+			c.allowControl(q.ID, q.OK)
+		case "input", "screenstop":
+			var s Side
+			if s, err = c.side("remote"); err == nil {
+				b, _ := json.Marshal(map[string]any{"m": q.M, "ev": q.Ev})
+				to := "/screen/input"
+				if r.PathValue("act") == "screenstop" {
+					to = "/screen/stop"
+				}
+				err = s.(remoteSide).json(r.Context(), "POST", to, nil, bytes.NewReader(b), int64(len(b)), &out)
+			}
 		case "transfer":
 			out, err = c.transfer(q.Side, q.To, q.Paths, q.Dir, q.Move)
 		case "delete":

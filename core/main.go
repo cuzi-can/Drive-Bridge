@@ -96,6 +96,7 @@ func main() {
 		runWindow(ctx, c, url)
 		os.Remove(filepath.Join(*dataDir, "running"))
 	}
+	c.stopViewing(nil)
 	c.disconnect(false)
 	c.clearTemp()
 }
