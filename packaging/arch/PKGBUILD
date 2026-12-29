@@ -1,0 +1,24 @@
+# Build and install from a clone of the repository:  cd packaging/arch && makepkg -si
+pkgname=drivebridge
+pkgver=1.1
+pkgrel=1
+pkgdesc="Browse, view, copy, move and delete files between this PC and an Android phone"
+arch=('x86_64' 'aarch64')
+url="https://github.com/cuzi-can/Drive-Bridge"
+license=('LicenseRef-unspecified')
+depends=('xdg-utils')
+makedepends=('go')
+optdepends=('chromium: show DriveBridge in its own window instead of a browser tab'
+            'libnotify: show a message if DriveBridge cannot start')
+options=('!debug')
+
+build() {
+  cd "$startdir/../../core"
+  CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$srcdir/drivebridge" .
+}
+
+package() {
+  install -Dm755 "$srcdir/drivebridge" "$pkgdir/usr/bin/drivebridge"
+  install -Dm644 "$startdir/drivebridge.desktop" "$pkgdir/usr/share/applications/drivebridge.desktop"
+  install -Dm644 "$startdir/../../core/web/icon.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/drivebridge.png"
+}

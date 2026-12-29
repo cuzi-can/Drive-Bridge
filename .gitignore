@@ -7,3 +7,6 @@ signing.jks
 *.syso
 .env*
 node_modules/
+*.pkg.tar.*
+packaging/arch/src/
+packaging/arch/pkg/

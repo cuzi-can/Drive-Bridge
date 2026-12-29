@@ -127,10 +127,14 @@ func check(p string) (string, Root, error) {
 		return "", Root{}, errors.New("not a valid location")
 	}
 	p = filepath.Clean(p)
+	var best Root
 	for _, r := range baseRoots() {
-		if under(p, r.Path) {
-			return p, r, nil
+		if under(p, r.Path) && len(r.Path) > len(best.Path) {
+			best = r
 		}
+	}
+	if best.Path != "" && !offLimits(p) {
+		return p, best, nil
 	}
 	return "", Root{}, errors.New("that location is not on a shared drive")
 }
@@ -307,6 +311,7 @@ func putFile(ctx context.Context, dir, name string, size, mod int64, body io.Rea
 		t := time.UnixMilli(mod)
 		os.Chtimes(tmp, t, t)
 	}
+	finishFile(tmp)
 	nameMu.Lock()
 	defer nameMu.Unlock()
 	dst := freeName(dir, name)

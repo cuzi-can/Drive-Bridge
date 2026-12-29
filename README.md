@@ -1,14 +1,20 @@
 # DriveBridge
 
-Browse, view, copy, move, rename and delete files between a Windows PC and an Android phone while the app is open on both.
+Browse, view, copy, move, rename and delete files between a Windows or Arch Linux PC and an Android phone while the app is open on both.
 
 ![DriveBridge on a PC, connected to a phone](docs/pc.png)
 
 ## Install
 
-Download both files from the [latest release](../../releases/latest).
+Download the files for your devices from the [latest release](../../releases/latest).
 
 **Windows 10 or 11:** open `DriveBridge.exe`; there is nothing to install. Windows may warn that the app is from an unknown publisher, because it is not signed with a paid certificate: choose **More info**, then **Run anyway**. If the firewall asks, choose **Allow**.
+
+**Arch Linux (64-bit Intel or AMD):** in the folder you downloaded it to, run
+
+    sudo pacman -U drivebridge-1.1-1-x86_64.pkg.tar.zst
+
+and open DriveBridge from your applications menu. It gets its own window if Chromium, Chrome, Brave, Edge or Vivaldi is installed; otherwise it opens in a browser tab. If you use a firewall, allow port 47810 for TCP and UDP.
 
 **Android 8 or newer:** open `DriveBridge.apk` on the phone and allow installing from that source. In the app, tap **Allow access** and turn on access to all files.
 
@@ -24,13 +30,13 @@ They reconnect by themselves after that.
 
 - Pictures, videos, music, PDFs and text open inside the app and are streamed, not saved. **Open in app** fetches a temporary copy for other formats and removes it when DriveBridge closes.
 - **Copy** and **Move** send files to the folder that is open on the other device. A move deletes the original only after the copy's checksum matches.
-- Files deleted from the PC go to its Recycle Bin where the drive has one. **Files deleted from the phone are gone for good.**
+- Files deleted from the PC go to its Recycle Bin where the drive has one, or to the Trash on Linux. **Files deleted from the phone are gone for good.**
 - A paired device can reach everything on the shared drives, so pair only your own devices. **Forget** removes a pairing.
 - Android does not let any app into other apps' private folders, such as `Android/data`.
 
 ## How it works
 
-`core/` is a Go program with the pairing, encryption, file operations and interface. It is the whole Windows app and also runs inside the Android app in `android/`. The devices talk directly to each other over TLS 1.3 on port 47810 (TCP, plus UDP for discovery). No server is involved.
+`core/` is a Go program with the pairing, encryption, file operations and interface. It is the whole Windows and Linux app and also runs inside the Android app in `android/`. The devices talk directly to each other over TLS 1.3 on port 47810 (TCP, plus UDP for discovery). No server is involved.
 
 ## Build
 
@@ -38,6 +44,10 @@ Windows, from `core/` (the first line makes the icon and version details):
 
     go run github.com/tc-hib/go-winres@latest make --arch amd64
     GOOS=windows go build -trimpath -ldflags "-s -w -H windowsgui" -o ../DriveBridge.exe .
+
+Arch Linux:
+
+    cd packaging/arch && makepkg -si
 
 Android, on Linux:
 

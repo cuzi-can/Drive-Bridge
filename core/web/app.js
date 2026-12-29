@@ -208,7 +208,7 @@ class Pane {
     const pf = this.side === 'local' ? state.self.platform : state.link.platform, dev = toName(this.side);
     const what = paths.length === 1 ? `“${this.data.entries.find(e => e.path === paths[0]).name}”` : plural(paths.length, 'item');
     const ok = await ask({ title: `Delete ${what}?`, danger: true, yes: 'Delete', no: 'Keep',
-      text: pf === 'windows' ? `This will be deleted from ${dev} and put in its Recycle Bin. Network and removable drives have no Recycle Bin, so items there are gone for good.` : `This will be permanently deleted from ${dev}. It cannot be undone.` });
+      text: pf === 'linux' ? `This will be moved to the Trash on ${dev}.` : pf === 'windows' ? `This will be deleted from ${dev} and put in its Recycle Bin. Network and removable drives have no Recycle Bin, so items there are gone for good.` : `This will be permanently deleted from ${dev}. It cannot be undone.` });
     if (ok) { await api('delete', { side: this.side, paths }); this.sel.clear(); this.drawAct(); }
   }
 }
@@ -319,7 +319,7 @@ function render(s) {
     $('#hint').textContent = near ? 'Choose the device you want to share files with.' : 'Open DriveBridge on your other device, on the same Wi-Fi. It will appear here.';
     $('#addrs').textContent = s.self.addrs.length ? s.self.addrs.map(a => s.self.port === 47810 ? a : a + ':' + s.self.port).join(' or ') : 'not on a network';
     $('#peers').replaceChildren(...s.peers.sort((a, b) => a.name.localeCompare(b.name)).map(p => el('li', {},
-      el('div', {}, p.name, el('small', {}, [p.platform === 'android' ? 'Android' : 'PC', p.paired ? 'paired' : 'new', p.addr ? '' : 'not visible right now'].filter(Boolean).join(', '))),
+      el('div', {}, p.name, el('small', {}, [p.platform === 'android' ? 'Android' : p.platform === 'linux' ? 'Linux PC' : 'PC', p.paired ? 'paired' : 'new', p.addr ? '' : 'not visible right now'].filter(Boolean).join(', '))),
       p.paired ? el('button', { className: 'quiet', onclick: act(async () => { if (await ask({ title: `Forget ${p.name}?`, text: 'It will have to be paired again before it can see your files.', yes: 'Forget' })) await api('forget', { id: p.id }); }) }, 'Forget') : null,
       el('button', { className: 'main', disabled: s.dialing, onclick: act(() => api('connect', { id: p.id })) }, p.paired ? 'Connect' : 'Pair'))));
   }

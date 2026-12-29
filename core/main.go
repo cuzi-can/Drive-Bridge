@@ -39,7 +39,7 @@ func main() {
 		*dataDir = filepath.Join(d, "DriveBridge")
 	}
 	if *tempDir == "" {
-		*tempDir = filepath.Join(os.TempDir(), "DriveBridge")
+		*tempDir = defaultTemp()
 	}
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		fatal(err)

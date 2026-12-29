@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"errors"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -61,6 +58,14 @@ func diskSpace(path string) (total, free uint64) {
 	return total, free
 }
 
+// offLimits reports locations that are not real files.
+func offLimits(string) bool { return false }
+
+// finishFile gives a received file its normal permissions.
+func finishFile(string) {}
+
+func defaultTemp() string { return filepath.Join(os.TempDir(), "DriveBridge") }
+
 func crossDevice(err error) bool { return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) }
 
 type shFileOp struct {
@@ -107,27 +112,6 @@ func openLocal(p string) error {
 	return nil
 }
 
-func focusRunning(dataDir string) bool {
-	b, err := os.ReadFile(filepath.Join(dataDir, "running"))
-	if err != nil {
-		return false
-	}
-	url := string(b)
-	cl := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	r, err := cl.Get(url)
-	if err != nil {
-		return false
-	}
-	r.Body.Close()
-	if r.StatusCode != http.StatusSeeOther {
-		return false
-	}
-	if cmd := browser(url, dataDir); cmd == nil || cmd.Start() != nil {
-		shellOpen(url)
-	}
-	return true
-}
-
 func browser(url, dataDir string) *exec.Cmd {
 	for _, sub := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`, `BraveSoftware\Brave-Browser\Application\brave.exe`} {
 		for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LocalAppData"} {
@@ -146,51 +130,6 @@ func browser(url, dataDir string) *exec.Cmd {
 		}
 	}
 	return nil
-}
-
-// runWindow shows the interface in its own window and returns when it closes.
-func runWindow(ctx context.Context, c *Core, url string) {
-	exited := make(chan struct{})
-	cmd := browser(url, c.dataDir)
-	if cmd != nil && cmd.Start() == nil {
-		go func() { cmd.Wait(); close(exited) }()
-	} else {
-		cmd = nil
-		if err := shellOpen(url); err != nil {
-			fatal(errors.New("no web browser was found to show the window"))
-		}
-	}
-	start := time.Now()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.quit:
-			return
-		case <-time.After(time.Second):
-		}
-		c.mu.Lock()
-		ever, gone := c.uiEver, c.uiGone
-		c.mu.Unlock()
-		if !ever {
-			if time.Since(start) > 2*time.Minute {
-				return
-			}
-			continue
-		}
-		if gone.IsZero() {
-			continue
-		}
-		wait := 30 * time.Second
-		select {
-		case <-exited:
-			wait = 4 * time.Second
-		default:
-		}
-		if time.Since(gone) > wait {
-			return
-		}
-	}
 }
 
 func fatal(err error) {

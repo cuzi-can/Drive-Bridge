@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DriveBridge
+Comment=Browse and transfer files between this PC and your phone
+Exec=drivebridge
+Icon=drivebridge
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+StartupWMClass=DriveBridge
