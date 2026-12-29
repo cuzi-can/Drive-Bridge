@@ -1,1 +1,48 @@
-# Drive-Bridge
+# DriveBridge
+
+Browse, view, copy, move, rename and delete files between a Windows PC and an Android phone while the app is open on both.
+
+![DriveBridge on a PC, connected to a phone](docs/pc.png)
+
+## Install
+
+Download both files from the [latest release](../../releases/latest).
+
+**Windows 10 or 11:** open `DriveBridge.exe`; there is nothing to install. Windows may warn that the app is from an unknown publisher, because it is not signed with a paid certificate: choose **More info**, then **Run anyway**. If the firewall asks, choose **Allow**.
+
+**Android 8 or newer:** open `DriveBridge.apk` on the phone and allow installing from that source. In the app, tap **Allow access** and turn on access to all files.
+
+## Connect
+
+1. Put both devices on the same Wi-Fi or network and open DriveBridge on both.
+2. Press **Pair** on either one.
+3. Check that both screens show the same six digits, and confirm on both.
+
+They reconnect by themselves after that.
+
+## Good to know
+
+- Pictures, videos, music, PDFs and text open inside the app and are streamed, not saved. **Open in app** fetches a temporary copy for other formats and removes it when DriveBridge closes.
+- **Copy** and **Move** send files to the folder that is open on the other device. A move deletes the original only after the copy's checksum matches.
+- Files deleted from the PC go to its Recycle Bin where the drive has one. **Files deleted from the phone are gone for good.**
+- A paired device can reach everything on the shared drives, so pair only your own devices. **Forget** removes a pairing.
+- Android does not let any app into other apps' private folders, such as `Android/data`.
+
+## How it works
+
+`core/` is a Go program with the pairing, encryption, file operations and interface. It is the whole Windows app and also runs inside the Android app in `android/`. The devices talk directly to each other over TLS 1.3 on port 47810 (TCP, plus UDP for discovery). No server is involved.
+
+## Build
+
+Windows, from `core/` (the first line makes the icon and version details):
+
+    go run github.com/tc-hib/go-winres@latest make --arch amd64
+    GOOS=windows go build -trimpath -ldflags "-s -w -H windowsgui" -o ../DriveBridge.exe .
+
+Android, on Linux:
+
+    KEYSTORE_PASS=your-password ANDROID_NDK=/path/to/ndk ANDROID_JAR=/path/to/android.jar android/build.sh
+
+The first build creates `android/signing.jks`. It is not in this repository. Keep it and its password private, and keep a copy: Android only installs an update signed with the same key.
+
+`tests/` holds the end-to-end scripts used during development; adjust their paths before running them.

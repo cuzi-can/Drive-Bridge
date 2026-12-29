@@ -1,0 +1,349 @@
+'use strict';
+// Phones that have not updated their WebView lack these.
+if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = function (...n) { while (this.lastChild) this.lastChild.remove(); this.append(...n); };
+{
+  const t = document.createElement('div');
+  t.style.cssText = 'position:absolute;display:flex;flex-direction:column;row-gap:1px';
+  t.append(document.createElement('i'), document.createElement('i'));
+  document.body.append(t);
+  if (t.scrollHeight !== 1) document.documentElement.className = 'nogap';
+  t.remove();
+}
+const $ = s => document.querySelector(s);
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+const ICONS = {
+  drive: 'M4 5h16v14H4zM4 14h16M8 17h.01',
+  dir: 'M3 6h6l2 2h10v11H3z', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9h.01', video: 'M4 5h16v14H4zM10 9l5 3-5 3z',
+  audio: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-2.5-2.5A2.5 2.5 0 0 1 9 18zM19 16a2.5 2.5 0 1 1-2.5-2.5A2.5 2.5 0 0 1 19 16z', file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+};
+function icon(k) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', k === 'dir' ? 'f' : '');
+  for (const [a, v] of Object.entries({ d: ICONS[k], fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' })) p.setAttribute(a, v);
+  s.append(p); return s;
+}
+const TYPES = {
+  image: 'jpg jpeg jfif png gif webp bmp avif ico svg heic heif', video: 'mp4 m4v mov webm mkv 3gp ogv avi wmv mpg mpeg ts', audio: 'mp3 m4a aac wav ogg oga opus flac wma',
+  pdf: 'pdf', text: 'txt log md csv tsv json xml html htm css js ts ini cfg conf yml yaml srt vtt sh py java c h cpp go rs sql',
+};
+function kind(name) {
+  const x = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+  return Object.keys(TYPES).find(k => TYPES[k].split(' ').includes(x)) || 'file';
+}
+function size(n) {
+  if (n < 1000) return n + ' B';
+  let i = -1; do { n /= 1000; i++; } while (n >= 999.5 && i < 4);
+  return (n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + ['kB', 'MB', 'GB', 'TB', 'PB'][i];
+}
+const when = ms => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'X-DriveBridge': '1' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ error: 'DriveBridge is not running.' }));
+  if (!r.ok) throw Error(j.error || 'Something went wrong');
+  return j;
+}
+const q = o => new URLSearchParams(o).toString();
+const rawURL = (side, path) => '/api/raw?' + q({ side, path });
+
+// ---- dialogs
+let dlgDone = null;
+function ask({ title, text = '', input, yes = 'OK', no = 'Cancel', danger, code }) {
+  const d = $('#dlg'), i = d.querySelector('input'), y = d.querySelector('.yes'), n = d.querySelector('.no');
+  if (dlgDone) dlgDone(null);
+  d.querySelector('h2').textContent = title;
+  d.querySelector('p').textContent = text; d.querySelector('p').className = code ? 'code' : '';
+  i.hidden = input === undefined; i.value = input || '';
+  y.textContent = yes; y.className = 'yes ' + (danger ? 'danger' : 'main'); y.hidden = !yes;
+  n.textContent = no; n.hidden = !no;
+  return new Promise(res => {
+    const finish = v => { if (dlgDone !== finish) return; dlgDone = null; if (d.open) d.close(); res(v); };
+    dlgDone = finish;
+    n.onclick = () => finish(null);
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); finish(input === undefined ? true : i.value.trim() || null); };
+    d.oncancel = e => { e.preventDefault(); finish(null); };
+    if (!d.open) d.showModal();
+    if (input !== undefined) { i.focus(); const dot = i.value.lastIndexOf('.'); i.setSelectionRange(0, dot > 0 ? dot : i.value.length); }
+    else (danger ? n : y).focus();
+  });
+}
+const oops = e => ask({ title: 'That did not work', text: e.message || String(e), no: '' });
+const act = f => async (...a) => { try { await f(...a); } catch (e) { oops(e); } };
+
+// ---- panes
+let state = null, clip = null, cur = 'remote';
+const other = s => s === 'local' ? 'remote' : 'local';
+const devName = s => s === 'local' ? (state.self.platform === 'android' ? 'This phone' : 'This PC') : state.link ? state.link.name : 'Other device';
+
+const toName = s => devName(s).replace(/^This/, 'this');
+
+class Pane {
+  constructor(side) {
+    this.side = side; this.path = null; this.data = null; this.sel = new Set(); this.sort = 'name'; this.seq = 0;
+    this.title = el('h2');
+    this.crumbs = el('nav', { className: 'crumbs', 'aria-label': 'Folder path' });
+    this.find = el('input', { type: 'search', placeholder: 'Filter this folder', 'aria-label': 'Filter this folder', oninput: () => this.draw() });
+    this.order = el('select', { 'aria-label': 'Sort by', onchange: () => { this.sort = this.order.value; this.draw(); } },
+      ...[['name', 'Name'], ['new', 'Newest'], ['big', 'Largest']].map(([value, t]) => el('option', { value }, t)));
+    this.mk = el('button', { title: 'New folder', onclick: act(() => this.newFolder()) }, '+ Folder');
+    this.tools = el('div', { className: 'tools' }, this.find, this.order, this.mk);
+    this.list = el('div', { className: 'list' });
+    this.act = el('div', { className: 'act', hidden: true });
+    this.root = el('section', { className: 'pane' }, this.title, this.crumbs, this.tools, this.list, this.act);
+    this.root.ondragover = e => { if (drag && drag.side !== side && this.data) { e.preventDefault(); this.root.classList.add('drop'); } };
+    this.root.ondragleave = e => { if (!this.root.contains(e.relatedTarget)) this.root.classList.remove('drop'); };
+    this.root.ondrop = act(async e => { e.preventDefault(); this.root.classList.remove('drop'); const d = drag; drag = null; if (d) await send(d.side, d.paths, side, false); });
+    this.more = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) this.chunk(); }, { root: this.list, rootMargin: '600px' });
+  }
+  async go(path, keep) {
+    const seq = ++this.seq;
+    if (!keep) { this.sel.clear(); this.find.value = ''; this.list.replaceChildren(el('div', { className: 'msg' }, 'Loading…')); }
+    try {
+      const d = path ? await api('list?' + q({ side: this.side, path })) : await api('roots?' + q({ side: this.side }));
+      if (seq !== this.seq) return;
+      this.path = path;
+      if (path) {
+        this.data = d; this.roots = null;
+        const have = new Set(d.entries.map(e => e.path));
+        for (const p of this.sel) if (!have.has(p)) this.sel.delete(p);
+      } else { this.data = null; this.roots = d || []; this.sel.clear(); }
+      this.draw(keep);
+    } catch (e) {
+      if (seq !== this.seq) return;
+      if (keep && this.path) return this.go(null);
+      this.path = path; this.data = null; this.roots = null; this.draw();
+      this.list.replaceChildren(el('div', { className: 'msg' }, e.message), el('div', { className: 'msg' }, el('button', { onclick: () => this.go(null) }, 'Back to drives')));
+    }
+  }
+  refresh() { return this.go(this.path, true); }
+  up() {
+    if (!this.path) return false;
+    const c = this.data ? this.data.crumbs : [];
+    this.go(c.length > 1 ? c[c.length - 2].path : null); return true;
+  }
+  draw(keep) {
+    const top = keep ? this.list.scrollTop : 0, shown = keep ? this.shown : 0;
+    this.title.textContent = devName(this.side);
+    this.crumbs.replaceChildren(el('button', { onclick: () => this.go(null) }, 'Drives'),
+      ...(this.data ? this.data.crumbs : []).map(c => el('button', { onclick: () => this.go(c.path) }, c.name)));
+    this.crumbs.scrollLeft = 1e6;
+    this.tools.hidden = !this.data;
+    this.more.disconnect(); this.list.replaceChildren();
+    if (this.roots) {
+      this.rows = [];
+      this.list.append(...this.roots.map(r => {
+        const used = r.total ? 100 * (r.total - r.free) / r.total : 0, bar = el('i'); bar.style.width = used + '%';
+        return el('div', { className: 'item' }, el('button', { className: 'go', onclick: () => this.go(r.path) }, icon('drive'),
+          el('span', { className: 'nm' }, r.name, el('small', {}, r.total ? `${size(r.free)} free of ${size(r.total)}` : r.path), r.total ? el('div', { className: 'bar' }, bar) : null)));
+      }));
+      if (!this.roots.length) this.list.append(el('div', { className: 'msg' }, 'No storage drives are available on this device.'));
+    } else if (this.data) {
+      const f = this.find.value.toLowerCase();
+      const cmp = { name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }), new: (a, b) => b.mod - a.mod, big: (a, b) => b.size - a.size }[this.sort];
+      this.rows = this.data.entries.filter(e => e.name.toLowerCase().includes(f)).sort((a, b) => b.dir - a.dir || cmp(a, b));
+      this.shown = 0;
+      if (!this.rows.length) this.list.append(el('div', { className: 'msg' }, f ? 'Nothing here matches that filter.' : 'This folder is empty.'));
+      do this.chunk(); while (this.shown < Math.min(shown, this.rows.length));
+      this.list.scrollTop = top;
+    }
+    this.drawAct();
+  }
+  chunk() {
+    if (this.tail) { this.more.unobserve(this.tail); this.tail.remove(); this.tail = null; }
+    const part = this.rows.slice(this.shown, this.shown + 200);
+    this.shown += part.length;
+    this.list.append(...part.map(e => this.row(e)));
+    if (this.shown < this.rows.length) { this.tail = el('div'); this.tail.style.height = '1px'; this.list.append(this.tail); this.more.observe(this.tail); }
+  }
+  pic(e) {
+    const k = e.dir ? 'dir' : ICONS[kind(e.name)] ? kind(e.name) : 'file';
+    if (e.dir || !/\.(jpe?g|jfif|png|gif|webp)$/i.test(e.name)) return el('span', { className: 'pic' }, icon(k));
+    const box = el('span', { className: 'pic' }), i = new Image();
+    i.loading = 'lazy'; i.alt = ''; i.onerror = () => box.replaceChildren(icon(k));
+    i.src = '/api/thumb?' + q({ side: this.side, path: e.path, v: e.mod });
+    box.append(i); return box;
+  }
+  row(e) {
+    const box = el('input', { type: 'checkbox', checked: this.sel.has(e.path), 'aria-label': 'Select ' + e.name });
+    const row = el('div', { className: 'item' + (box.checked ? ' sel' : ''), draggable: matchMedia('(pointer:fine)').matches }, el('label', {}, box),
+      el('button', { className: 'go', title: e.path, onclick: () => e.dir ? this.go(e.path) : view(this, e) }, this.pic(e),
+        el('span', { className: 'nm' }, e.name, el('small', {}, when(e.mod))), el('span', { className: 'sz' }, e.dir ? '' : size(e.size))));
+    box.onchange = () => { box.checked ? this.sel.add(e.path) : this.sel.delete(e.path); row.classList.toggle('sel', box.checked); this.drawAct(); };
+    row.ondragstart = () => { drag = { side: this.side, paths: this.sel.has(e.path) ? [...this.sel] : [e.path] }; };
+    row.ondragend = () => { drag = null; };
+    return row;
+  }
+  drawAct() {
+    const paths = [...this.sel], n = paths.length, o = other(this.side), kids = [];
+    const b = (t, f, cls = '') => el('button', { className: cls, onclick: act(f) }, t);
+    if (n) {
+      const bytes = this.data.entries.filter(e => this.sel.has(e.path) && !e.dir).reduce((a, e) => a + e.size, 0);
+      kids.push(el('span', {}, `${n} selected${bytes ? ', ' + size(bytes) + ' in files' : ''}`),
+        b(`Copy to ${toName(o)}`, () => send(this.side, paths, o, false), 'main'), b(`Move to ${toName(o)}`, () => send(this.side, paths, o, true)),
+        b('Copy', () => hold(this, paths, false)), b('Cut', () => hold(this, paths, true)));
+      if (n === 1) kids.push(b('Rename', () => this.rename(paths[0])));
+      kids.push(b('Delete', () => this.del(paths), 'danger'), b('Clear', () => { this.sel.clear(); this.draw(true); }, 'quiet'));
+    } else if (clip && this.data) {
+      kids.push(el('span', {}, `${plural(clip.paths.length, 'item')} from ${toName(clip.side)} ready to ${clip.move ? 'move' : 'copy'}`),
+        b('Paste here', async () => { const c = clip; await api('transfer', { side: c.side, to: this.side, paths: c.paths, dir: this.path, move: c.move }); clip = null; drawActs(); }, 'main'),
+        b('Cancel', () => { clip = null; drawActs(); }));
+    }
+    this.act.replaceChildren(...kids); this.act.hidden = !kids.length;
+  }
+  async newFolder() {
+    const name = await ask({ title: 'New folder', input: '', yes: 'Create' });
+    if (name) { await api('op', { side: this.side, op: { op: 'mkdir', path: this.path, name } }); this.refresh(); }
+  }
+  async rename(p) {
+    const e = this.data.entries.find(e => e.path === p), name = await ask({ title: 'Rename', input: e.name, yes: 'Rename' });
+    if (name && name !== e.name) { await api('op', { side: this.side, op: { op: 'rename', path: p, name } }); this.sel.clear(); this.refresh(); }
+  }
+  async del(paths) {
+    const pf = this.side === 'local' ? state.self.platform : state.link.platform, dev = toName(this.side);
+    const what = paths.length === 1 ? `“${this.data.entries.find(e => e.path === paths[0]).name}”` : plural(paths.length, 'item');
+    const ok = await ask({ title: `Delete ${what}?`, danger: true, yes: 'Delete', no: 'Keep',
+      text: pf === 'windows' ? `This will be deleted from ${dev} and put in its Recycle Bin. Network and removable drives have no Recycle Bin, so items there are gone for good.` : `This will be permanently deleted from ${dev}. It cannot be undone.` });
+    if (ok) { await api('delete', { side: this.side, paths }); this.sel.clear(); this.drawAct(); }
+  }
+}
+let drag = null;
+const panes = { local: new Pane('local'), remote: new Pane('remote') };
+const drawActs = () => { panes.local.drawAct(); panes.remote.drawAct(); };
+$('#panes').append(panes.local.root, panes.remote.root);
+function hold(pane, paths, move) { clip = { side: pane.side, paths, move }; pane.sel.clear(); pane.draw(true); drawActs(); }
+async function send(side, paths, to, move) {
+  const t = panes[to], word = move ? 'Move' : 'Copy';
+  if (!t.data) {
+    await ask({ title: 'Choose where it should go', text: `Open the destination folder on ${toName(to)} first, then press ${word} again.`, no: '' });
+    return show(to);
+  }
+  const ok = await ask({ title: `${word} ${plural(paths.length, 'item')} to ${toName(to)}?`, yes: word,
+    text: `Destination: ${t.path}` + (move ? '\nEach original is deleted after its copy has been checked.' : '') });
+  if (ok) { await api('transfer', { side, to, paths, dir: t.path, move }); panes[side].sel.clear(); panes[side].draw(true); }
+}
+function show(side) {
+  cur = side;
+  for (const s of ['local', 'remote']) panes[s].root.classList.toggle('cur', s === side);
+  $('#tabs').replaceChildren(...['local', 'remote'].map(s => el('button', { className: s === side ? 'cur' : '', 'aria-current': s === side, onclick: () => show(s) }, devName(s))));
+}
+
+// ---- viewer
+let viewing = null;
+function view(pane, e) {
+  viewing = { pane, e };
+  const box = $('#vbody'), k = kind(e.name), src = rawURL(pane.side, e.path);
+  stopMedia();
+  $('#viewer').hidden = false; $('#vname').textContent = e.name;
+  const fail = t => box.replaceChildren(el('div', { className: 'msg' }, t || 'This format cannot be shown here.', el('br'), el('br'),
+    `Press “Open in app” to ${pane.side === 'remote' ? 'fetch a temporary copy and ' : ''}open it with another app on this device.`));
+  if (k === 'image') box.replaceChildren(el('img', { alt: e.name, onerror: () => fail(), src }));
+  else if (k === 'video' || k === 'audio') {
+    const m = el(k, { controls: true, autoplay: true, onerror: () => fail() });
+    m.setAttribute('playsinline', ''); m.src = src; box.replaceChildren(m);
+    // A video whose picture format is unknown would otherwise play as sound only.
+    if (k === 'video') m.onloadedmetadata = () => { if (!m.videoWidth) { m.removeAttribute('src'); m.load(); fail(); } };
+  } else if (k === 'pdf' && navigator.pdfViewerEnabled) box.replaceChildren(el('iframe', { src, title: e.name }));
+  else if (k === 'text') {
+    box.replaceChildren(el('div', { className: 'msg' }, 'Loading…'));
+    (e.size ? fetch(src, { headers: { Range: 'bytes=0-499999' } }).then(async r => { if (!r.ok) throw 0; return r.text(); }) : Promise.resolve('')).then(t => {
+      if (viewing && viewing.e === e) box.replaceChildren(el('pre', {}, t + (e.size > 500000 ? '\n\n… only the beginning is shown' : '')));
+    }).catch(() => fail('This file could not be read.'));
+  } else fail('There is no built-in preview for this type of file.');
+  const l = pane.rows.filter(x => !x.dir), i = l.findIndex(x => x.path === e.path);
+  $('#vprev').disabled = i <= 0; $('#vnext').disabled = i < 0 || i >= l.length - 1;
+  $('#vprev').onclick = () => view(pane, l[i - 1]); $('#vnext').onclick = () => view(pane, l[i + 1]);
+}
+function stopMedia() { const m = $('#vbody video,#vbody audio'); if (m) { m.onerror = null; m.pause(); m.removeAttribute('src'); m.load(); } $('#vbody').replaceChildren(); }
+function closeView() { stopMedia(); viewing = null; $('#viewer').hidden = true; }
+$('#vclose').onclick = closeView;
+const opening = new Set();
+$('#vopen').onclick = act(async () => { const { pane, e } = viewing; const id = await api('open', { side: pane.side, path: e.path }); opening.add(id); closeView(); jobsChanged(); });
+addEventListener('keydown', e => {
+  if (!viewing || $('#dlg').open) return;
+  if (e.key === 'Escape') closeView();
+  else if (e.key === 'ArrowLeft' && !$('#vbody video,#vbody audio') && !$('#vprev').disabled) $('#vprev').click();
+  else if (e.key === 'ArrowRight' && !$('#vbody video,#vbody audio') && !$('#vnext').disabled) $('#vnext').click();
+});
+
+// ---- activity
+const seenDone = new Set(), rate = new Map();
+function jobsChanged() {
+  if (!state) return;
+  let reload = false;
+  for (const j of state.jobs) {
+    if (j.state === 'running') { const r = rate.get(j.id) || { t: Date.now(), d: j.done, v: 0 }; const dt = Date.now() - r.t; if (dt > 900) { r.v = (j.done - r.d) / dt * 1000; r.t = Date.now(); r.d = j.done; } rate.set(j.id, r); continue; }
+    if (opening.has(j.id)) {
+      opening.delete(j.id);
+      if (j.state === 'done' && window.Android) { const err = Android.open(j.result); if (err) oops(Error(err)); }
+    }
+    if (!seenDone.has(j.id)) { seenDone.add(j.id); if (j.kind !== 'open') reload = true; }
+  }
+  if (reload && state.link) { panes.local.refresh(); panes.remote.refresh(); }
+  const words = { copy: ['Copying', 'Copied'], move: ['Moving', 'Moved'], delete: ['Deleting', 'Deleted'], open: ['Fetching', 'Opened'] };
+  const all = state.jobs.filter(j => j.kind !== 'open' || j.state !== 'done').reverse(), keep = innerWidth > 760 ? 3 : 1;
+  const jobs = all.filter(j => j.state === 'running').concat(all.filter(j => j.state !== 'running').slice(0, keep));
+  $('#jobs').hidden = !jobs.length;
+  $('#jobs').replaceChildren(...jobs.map((j, i) => {
+    const run = j.state === 'running', pct = j.total ? 100 * j.done / j.total : 0, bar = el('i'); bar.style.width = Math.min(100, pct) + '%';
+    const v = (rate.get(j.id) || {}).v;
+    const info = run ? [j.total ? `${size(j.done)} of ${size(j.total)}` : '', j.files > 1 ? `${j.filesDone} of ${j.files} ${j.kind === 'delete' ? 'items' : 'files'}` : '', v > 0 ? size(v) + '/s' : ''].filter(Boolean).join(', ') : '';
+    return el('div', { className: 'job' }, el('div', {}, `${words[j.kind][run || j.state !== 'done' ? 0 : 1]} ${j.label}${j.state === 'canceled' ? ' was stopped' : j.state === 'failed' ? ' had a problem' : ''} `,
+      el('small', { className: j.err ? 'err' : '' }, j.err || info), run && j.total ? el('div', { className: 'bar' }, bar) : null),
+    run ? el('button', { onclick: act(() => api('cancel', { job: j.id })) }, 'Stop') : i === 0 || jobs.slice(0, i).every(x => x.state === 'running') ? el('button', { className: 'quiet', onclick: act(() => api('clear', {})) }, 'Clear') : null);
+  }));
+}
+
+// ---- connection
+let linkId = null, pairCode = null;
+function render(s) {
+  state = s;
+  const on = !!s.link, id = on ? s.link.id : null;
+  $('#status').textContent = on ? 'Connected to ' + s.link.name : s.dialing ? 'Connecting…' : 'Not connected';
+  $('#status').className = on ? 'on' : '';
+  $('#disconnect').hidden = !on;
+  $('#notice').hidden = !s.notice; $('#notice').textContent = s.notice;
+  $('#connect').hidden = on; $('#files').hidden = !on;
+  if (id !== linkId) {
+    linkId = id; clip = null;
+    if (viewing && viewing.pane.side === 'remote') closeView();
+    if (on) { show(cur); panes.remote.go(null); panes.local.go(panes.local.path); }
+  }
+  if (!on) {
+    const near = s.peers.filter(p => p.addr).length;
+    $('#hint').textContent = near ? 'Choose the device you want to share files with.' : 'Open DriveBridge on your other device, on the same Wi-Fi. It will appear here.';
+    $('#addrs').textContent = s.self.addrs.length ? s.self.addrs.map(a => s.self.port === 47810 ? a : a + ':' + s.self.port).join(' or ') : 'not on a network';
+    $('#peers').replaceChildren(...s.peers.sort((a, b) => a.name.localeCompare(b.name)).map(p => el('li', {},
+      el('div', {}, p.name, el('small', {}, [p.platform === 'android' ? 'Android' : 'PC', p.paired ? 'paired' : 'new', p.addr ? '' : 'not visible right now'].filter(Boolean).join(', '))),
+      p.paired ? el('button', { className: 'quiet', onclick: act(async () => { if (await ask({ title: `Forget ${p.name}?`, text: 'It will have to be paired again before it can see your files.', yes: 'Forget' })) await api('forget', { id: p.id }); }) }, 'Forget') : null,
+      el('button', { className: 'main', disabled: s.dialing, onclick: act(() => api('connect', { id: p.id })) }, p.paired ? 'Connect' : 'Pair'))));
+  }
+  const code = s.pairing ? s.pairing.code : null;
+  if (code !== pairCode) {
+    const was = pairCode; pairCode = code;
+    if (code) ask({ title: `Same code on ${s.pairing.name}?`, text: code, code: true, yes: 'Yes, they match', no: 'No' }).then(ok => {
+      if (pairCode !== code) return;
+      api('decide', { ok: !!ok }).catch(oops);
+      if (ok) ask({ title: 'Almost done', text: `Now press “Yes, they match” on ${s.pairing.name}.`, yes: '', no: 'Hide' });
+    });
+    else if (was && dlgDone) dlgDone(null);
+  }
+  jobsChanged();
+}
+$('#disconnect').onclick = act(() => api('disconnect', {}));
+$('#byaddr').onsubmit = act(async e => { e.preventDefault(); const a = $('#addr').value.trim(); if (a) await api('connect', { addr: a }); });
+const es = new EventSource('/api/events');
+es.onmessage = e => render(JSON.parse(e.data));
+es.onerror = () => { $('#status').className = ''; $('#status').textContent = 'DriveBridge has stopped. Close this window and open it again.'; };
+
+// The Android back button; returns true if there was something to go back from.
+window.goBack = () => {
+  if ($('#dlg').open) { if (dlgDone) dlgDone(null); return true; }
+  if (viewing) { closeView(); return true; }
+  return !!(state && state.link && panes[cur].up());
+};

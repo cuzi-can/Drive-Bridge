@@ -1,0 +1,9 @@
+signing.jks
+*.exe
+*.apk
+*.idsig
+*.zip
+*.jks
+*.syso
+.env*
+node_modules/

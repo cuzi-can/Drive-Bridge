@@ -1,0 +1,201 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const caseInsensitive = true
+
+func init() {
+	// Never show "please insert a disk" boxes for empty card readers.
+	windows.SetErrorMode(windows.SEM_FAILCRITICALERRORS | windows.SEM_NOOPENFILEERRORBOX)
+}
+
+func systemRoots() []Root {
+	mask, _ := windows.GetLogicalDrives()
+	out := []Root{}
+	for i := 0; i < 26; i++ {
+		if mask&(1<<i) == 0 {
+			continue
+		}
+		path := string(rune('A'+i)) + `:\`
+		p, _ := windows.UTF16PtrFromString(path)
+		name := "Drive"
+		switch windows.GetDriveType(p) {
+		case windows.DRIVE_NO_ROOT_DIR:
+			continue
+		case windows.DRIVE_REMOTE:
+			name = "Network drive"
+		case windows.DRIVE_CDROM:
+			name = "Disc drive"
+		case windows.DRIVE_REMOVABLE:
+			name = "Removable drive"
+			fallthrough
+		default:
+			var label [261]uint16
+			if windows.GetVolumeInformation(p, &label[0], 261, nil, nil, nil, nil, 0) == nil && label[0] != 0 {
+				name = windows.UTF16ToString(label[:])
+			}
+		}
+		out = append(out, Root{Name: name + " (" + path[:2] + ")", Path: path})
+	}
+	return out
+}
+
+func diskSpace(path string) (total, free uint64) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil || windows.GetDiskFreeSpaceEx(p, &free, &total, nil) != nil {
+		return 0, 0
+	}
+	return total, free
+}
+
+func crossDevice(err error) bool { return errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) }
+
+type shFileOp struct {
+	hwnd     uintptr
+	fn       uint32
+	from, to *uint16
+	flags    uint16
+	aborted  int32
+	mappings uintptr
+	title    *uint16
+}
+
+var shFileOperation = windows.NewLazySystemDLL("shell32.dll").NewProc("SHFileOperationW")
+
+// trash sends the item to the Recycle Bin (drives without one delete it).
+func trash(p string) error {
+	from, err := windows.UTF16FromString(p)
+	if err != nil {
+		return err
+	}
+	from = append(from, 0) // the list ends with two zeros
+	const foDelete, silent, noConfirm, allowUndo, noErrorUI = 3, 0x4, 0x10, 0x40, 0x400
+	op := shFileOp{fn: foDelete, from: &from[0], flags: silent | noConfirm | allowUndo | noErrorUI}
+	r, _, _ := shFileOperation.Call(uintptr(unsafe.Pointer(&op)))
+	if _, err := os.Lstat(p); r == 0 && op.aborted == 0 && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return errors.New("Windows could not delete this item: it may be open in another program or protected")
+}
+
+func shellOpen(target string) error {
+	verb, _ := windows.UTF16PtrFromString("open")
+	t, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, verb, t, nil, nil, windows.SW_SHOWNORMAL)
+}
+
+func openLocal(p string) error {
+	if shellOpen(p) != nil {
+		return errors.New("no program on this PC is set up to open this type of file")
+	}
+	return nil
+}
+
+func focusRunning(dataDir string) bool {
+	b, err := os.ReadFile(filepath.Join(dataDir, "running"))
+	if err != nil {
+		return false
+	}
+	url := string(b)
+	cl := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	r, err := cl.Get(url)
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	if r.StatusCode != http.StatusSeeOther {
+		return false
+	}
+	if cmd := browser(url, dataDir); cmd == nil || cmd.Start() != nil {
+		shellOpen(url)
+	}
+	return true
+}
+
+func browser(url, dataDir string) *exec.Cmd {
+	for _, sub := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`, `BraveSoftware\Brave-Browser\Application\brave.exe`} {
+		for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LocalAppData"} {
+			base := os.Getenv(env)
+			if base == "" {
+				continue
+			}
+			exe := filepath.Join(base, sub)
+			if _, err := os.Stat(exe); err != nil {
+				continue
+			}
+			prof := "window-" + strings.TrimSuffix(filepath.Base(exe), ".exe")
+			return exec.Command(exe, "--app="+url, "--user-data-dir="+filepath.Join(dataDir, prof),
+				"--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-sync",
+				"--autoplay-policy=no-user-gesture-required", "--window-size=1240,820")
+		}
+	}
+	return nil
+}
+
+// runWindow shows the interface in its own window and returns when it closes.
+func runWindow(ctx context.Context, c *Core, url string) {
+	exited := make(chan struct{})
+	cmd := browser(url, c.dataDir)
+	if cmd != nil && cmd.Start() == nil {
+		go func() { cmd.Wait(); close(exited) }()
+	} else {
+		cmd = nil
+		if err := shellOpen(url); err != nil {
+			fatal(errors.New("no web browser was found to show the window"))
+		}
+	}
+	start := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.quit:
+			return
+		case <-time.After(time.Second):
+		}
+		c.mu.Lock()
+		ever, gone := c.uiEver, c.uiGone
+		c.mu.Unlock()
+		if !ever {
+			if time.Since(start) > 2*time.Minute {
+				return
+			}
+			continue
+		}
+		if gone.IsZero() {
+			continue
+		}
+		wait := 30 * time.Second
+		select {
+		case <-exited:
+			wait = 4 * time.Second
+		default:
+		}
+		if time.Since(gone) > wait {
+			return
+		}
+	}
+}
+
+func fatal(err error) {
+	t, _ := syscall.UTF16PtrFromString("DriveBridge could not start.\n\n" + err.Error())
+	h, _ := syscall.UTF16PtrFromString("DriveBridge")
+	windows.MessageBox(0, t, h, windows.MB_ICONERROR)
+	os.Exit(1)
+}

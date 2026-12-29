@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DriveBridge</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <img src="/icon.png" alt="" width="28" height="28">
+  <strong>DriveBridge</strong>
+  <span id="status" role="status"></span>
+  <button id="disconnect" class="quiet" hidden>Disconnect</button>
+</header>
+<div id="notice" role="alert" hidden></div>
+<main id="connect" hidden>
+  <h1>Connect your other device</h1>
+  <p id="hint"></p>
+  <ul id="peers"></ul>
+  <details>
+    <summary>Device not showing up?</summary>
+    <p>Check that DriveBridge is open on both devices and that they are on the same Wi-Fi or network. On the PC, choose <b>Allow</b> if Windows asks about the firewall. Guest Wi-Fi often blocks devices from seeing each other.</p>
+    <p>You can also connect by address. This device is <b id="addrs"></b></p>
+    <form id="byaddr"><input id="addr" placeholder="192.168.1.20" aria-label="Address of the other device" autocomplete="off" autocapitalize="off" spellcheck="false"><button>Connect</button></form>
+  </details>
+</main>
+<main id="files" hidden>
+  <nav id="tabs"></nav>
+  <div id="panes"></div>
+</main>
+<section id="jobs" aria-label="Activity" hidden></section>
+<div id="viewer" role="dialog" aria-modal="true" aria-label="Preview" hidden>
+  <div class="vbar"><button id="vclose" aria-label="Close preview">✕</button><span id="vname"></span><button id="vopen">Open in app</button></div>
+  <button id="vprev" aria-label="Previous file">‹</button>
+  <div id="vbody"></div>
+  <button id="vnext" aria-label="Next file">›</button>
+</div>
+<dialog id="dlg"><form method="dialog"><h2></h2><p></p><input autocomplete="off" spellcheck="false" aria-label="Name"><div class="row"><button value="" type="button" class="no"></button><button value="ok" class="yes"></button></div></form></dialog>
+<script src="/app.js"></script>
+</body>
+</html>
