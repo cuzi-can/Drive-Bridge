@@ -18,6 +18,7 @@ import (
 )
 
 type Trusted struct {
+	Away     string `json:"away,omitempty"`    // its address when it is not on our network
 	Control  bool   `json:"control,omitempty"` // may see and use this PC's screen
 	Name     string `json:"name"`
 	Platform string `json:"platform"`
@@ -30,6 +31,7 @@ type Peer struct {
 	Platform string `json:"platform"`
 	Addr     string `json:"addr"`
 	Paired   bool   `json:"paired"`
+	Away     bool   `json:"away"` // can be reached from other networks
 	first    time.Time
 	last     time.Time
 }
@@ -59,6 +61,7 @@ type Core struct {
 	dialing bool
 	notice  string
 	viewer  *viewer
+	away    *away
 	jobs    []*Job
 	jobSeq  int
 	subs    map[chan struct{}]bool
@@ -161,18 +164,19 @@ func (c *Core) state() any {
 	peers := []Peer{}
 	for _, p := range c.seen {
 		q := *p
-		_, q.Paired = c.trusted[p.ID]
+		t, ok := c.trusted[p.ID]
+		q.Paired, q.Away = ok, t.Away != ""
 		peers = append(peers, q)
 	}
 	for id, t := range c.trusted {
 		if c.seen[id] == nil {
-			peers = append(peers, Peer{ID: id, Name: t.Name, Platform: t.Platform, Paired: true})
+			peers = append(peers, Peer{ID: id, Name: t.Name, Platform: t.Platform, Paired: true, Away: t.Away != ""})
 		}
 	}
 	var link any
 	if c.link != nil {
 		link = map[string]any{"id": c.link.id, "name": c.link.name, "platform": c.link.platform,
-			"control": c.trusted[c.link.id].Control, "viewing": c.viewer != nil}
+			"control": c.trusted[c.link.id].Control, "viewing": c.viewer != nil, "away": c.link.away}
 	}
 	var pairing any
 	if c.pairing != nil {
@@ -184,6 +188,6 @@ func (c *Core) state() any {
 	}
 	return map[string]any{
 		"self":  map[string]any{"name": c.name, "platform": c.platform, "port": c.port, "addrs": localIPs(), "screen": screenSupported()},
-		"peers": peers, "link": link, "pairing": pairing, "jobs": jobs, "notice": c.notice, "dialing": c.dialing,
+		"peers": peers, "link": link, "pairing": pairing, "jobs": jobs, "notice": c.notice, "dialing": c.dialing, "away": c.awayState(),
 	}
 }

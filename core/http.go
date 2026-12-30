@@ -318,6 +318,10 @@ func (c *Core) serveUI() (string, error) {
 			c.disconnect(true)
 		case "forget":
 			c.forget(q.ID)
+		case "away":
+			c.setAway(q.OK)
+		case "awaysignin":
+			err = c.awaySignIn()
 		case "control":
 			c.allowControl(q.ID, q.OK)
 		case "input", "screenstop":

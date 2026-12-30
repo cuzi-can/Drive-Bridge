@@ -248,6 +248,13 @@ public class MainActivity extends Activity {
             return seen;
         }
 
+        /** Opens the Tailscale sign-in page in the browser, and nothing else. */
+        @JavascriptInterface public void signIn(String url) {
+            Uri u = Uri.parse(url);
+            if (!"https".equals(u.getScheme()) || !"login.tailscale.com".equals(u.getHost())) return;
+            try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) { }
+        }
+
         /** The small bump that confirms a long press. */
         @JavascriptInterface public void bump() {
             main.post(new Runnable() {

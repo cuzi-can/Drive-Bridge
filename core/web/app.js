@@ -73,7 +73,7 @@ function ask({ title, text = '', input, yes = 'OK', no = 'Cancel', danger, code 
     else (danger ? n : y).focus();
   });
 }
-const oops = e => ask({ title: 'That did not work', text: e.message || String(e), no: '' });
+const oops = e => { if (awaydlg.open) awaydlg.close(); return ask({ title: 'That did not work', text: e.message || String(e), no: '' }); };
 const act = f => async (...a) => { try { await f(...a); } catch (e) { oops(e); } };
 
 // ---- panes
@@ -307,7 +307,7 @@ const cmsg = t => { if ($('#cmsg').textContent !== t) $('#cmsg').textContent = t
 
 function renderControl(s) {
   const l = s.link, name = l ? l.name : '';
-  $('#ctlopen').hidden = !(l && s.self.platform === 'android' && l.platform !== 'android');
+  $('#ctlopen').hidden = !(l && s.self.platform === 'android' && l.platform !== 'android' && !l.away);
   const a = $('#ctlallow');
   a.hidden = !(l && s.self.screen && l.platform === 'android');
   a.textContent = l && l.control ? 'Phone control: on' : 'Phone control: off';
@@ -672,16 +672,42 @@ ckeys.addEventListener('touchcancel', keysUp, { passive: false });
 ckeys.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 document.addEventListener('visibilitychange', () => { if (document.hidden && ctl.on) letGo(); });
 
+// ---- away from home
+const awaydlg = $('#awaydlg');
+function renderAway(s) {
+  const a = s.away, go = $('#awaygo');
+  $('#awaybtn').setAttribute('aria-pressed', a.on && a.status === 'on');
+  const known = s.peers.filter(p => p.paired), yes = known.filter(p => p.away).map(p => p.name), no = known.filter(p => !p.away).map(p => p.name);
+  const text = {
+    '': 'Share files with your paired device from anywhere, not only on the same network. Your files stay encrypted between the two devices. Controlling the PC still needs the same network.\n\nThis uses a free Tailscale account to connect them. Turn it on and sign in on both devices, with the same account.',
+    starting: 'Starting…', 'sign-in': a.url ? 'Sign in to Tailscale to finish. Use the same account on both devices.' : 'Getting the sign-in page…',
+    approval: 'This device is waiting to be approved in your Tailscale account.', error: 'This could not be started: ' + a.err,
+    on: 'This is on. Switch it on for your other device too, then connect the two once on the same network.',
+  }[a.status];
+  $('#awaytext').textContent = a.status === 'on' && yes.length ? 'This is on. The devices find each other by themselves while DriveBridge is open on both.' : text;
+  $('#awaylist').textContent = a.status === 'on' ? [yes.length ? 'Can be reached from anywhere: ' + yes.join(', ') : '', no.length ? 'Not set up yet: ' + no.join(', ') : ''].filter(Boolean).join('\n') : '';
+  const sign = a.status === 'sign-in' && a.url;
+  go.textContent = !a.on ? 'Turn on' : sign ? 'Sign in' : 'Turn off';
+  go.className = !a.on || sign ? 'main' : 'danger';
+  go.onclick = act(async () => {
+    if (!sign) return api('away', { ok: !a.on });
+    if (window.Android && Android.signIn) Android.signIn(a.url); else await api('awaysignin', {});
+  });
+}
+$('#awaybtn').onclick = () => { if (!awaydlg.open) awaydlg.showModal(); };
+$('#awayclose').onclick = () => awaydlg.close();
+
 // ---- connection
 let linkId = null, pairCode = null;
 function render(s) {
   state = s;
   const on = !!s.link, id = on ? s.link.id : null;
-  $('#status').textContent = on ? 'Connected to ' + s.link.name : s.dialing ? 'Connecting…' : 'Not connected';
+  $('#status').textContent = on ? (s.link.away ? 'Away, connected to ' : 'Connected to ') + s.link.name : s.dialing ? 'Connecting…' : 'Not connected';
   $('#status').className = on ? 'on' : '';
   $('#disconnect').hidden = !on;
   document.body.classList.toggle('linked', on);
   renderControl(s);
+  renderAway(s);
   $('#notice').hidden = !s.notice; $('#notice').textContent = s.notice;
   $('#connect').hidden = on; $('#files').hidden = !on;
   if (id !== linkId) {
@@ -718,6 +744,7 @@ es.onerror = () => { $('#status').className = ''; $('#status').textContent = 'Dr
 
 // The Android back button; returns true if there was something to go back from.
 window.goBack = () => {
+  if (awaydlg.open) { awaydlg.close(); return true; }
   if ($('#dlg').open) { if (dlgDone) dlgDone(null); return true; }
   if (ctl.on) { closeControl(); return true; }
   if (viewing) { closeView(); return true; }

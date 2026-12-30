@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -158,11 +159,27 @@ func (c *Core) autoConnect() {
 						c.retry[id] = now.Add(6 * time.Second)
 						break
 					}
+				} else if t.Away != "" && c.away != nil && c.away.status == "on" && now.Unix()/10%2 == 0 {
+					addr, target = net.JoinHostPort(t.Away, strconv.Itoa(awayPort)), id
+					c.retry[id] = now.Add(10 * time.Second)
+					break
 				} else if t.Addr != "" {
 					addr, target = t.Addr, id
-					c.retry[id] = now.Add(12 * time.Second)
+					c.retry[id] = now.Add(10 * time.Second)
 					break
 				}
+			}
+		}
+		// Back on the same network: change to the faster direct connection, but
+		// not in the middle of something.
+		if l := c.link; l != nil && l.away && !c.dialing && !now.Before(c.retry[l.id]) {
+			busy := false
+			for _, j := range c.jobs {
+				busy = busy || j.State == "running"
+			}
+			if p := c.seen[l.id]; p != nil && !busy && (c.id < l.id || now.Sub(p.first) > 12*time.Second) {
+				addr, target = p.Addr, l.id
+				c.retry[l.id] = now.Add(20 * time.Second)
 			}
 		}
 		c.mu.Unlock()

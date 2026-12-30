@@ -89,6 +89,10 @@ var errNoScreen = errors.New("this PC has no screen switched on")
 // view returns the current viewer, starting one if l is allowed to.
 func (c *Core) view(l *Link) (*viewer, error) {
 	c.mu.Lock()
+	if l.away {
+		c.mu.Unlock()
+		return nil, errors.New("the PC can only be controlled on the same network")
+	}
 	if c.link != l || !screenSupported() || !c.trusted[l.id].Control {
 		c.mu.Unlock()
 		return nil, errControlOff

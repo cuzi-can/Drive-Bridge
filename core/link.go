@@ -23,6 +23,7 @@ import (
 // whichever side managed to dial, both can send requests over it.
 type Link struct {
 	id, name, platform string
+	away               bool // over the internet: files only
 	sess               *yamux.Session
 	client             *http.Client
 }
@@ -30,10 +31,11 @@ type Link struct {
 type hello struct {
 	Name, Platform string
 	Port           int
-	Trust          bool // I have paired with you before
-	Pair           bool // the user asked to pair (caller only)
-	Manual         bool // the user asked for this connection (caller only)
-	Busy           bool // not accepting connections now
+	Away           string // address in the Tailscale network, if it has one
+	Trust          bool   // I have paired with you before
+	Pair           bool   // the user asked to pair (caller only)
+	Manual         bool   // the user asked for this connection (caller only)
+	Busy           bool   // not accepting connections now
 }
 
 func (c *Core) tlsConfig(expect string) *tls.Config {
@@ -130,7 +132,13 @@ func (c *Core) dial(addr, expect string, manual bool) error {
 		c.mu.Unlock()
 		c.changed()
 	}()
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	var conn net.Conn
+	var err error
+	if isAway(addr) {
+		conn, err = c.awayDial(addr)
+	} else {
+		conn, err = net.DialTimeout("tcp", addr, 5*time.Second)
+	}
 	if err != nil {
 		return errors.New("could not reach the other device: make sure DriveBridge is open on it and both are on the same network")
 	}
@@ -154,7 +162,7 @@ func (c *Core) handshake(conn *tls.Conn, caller, manual bool, addr string) (err 
 	}
 	c.mu.Lock()
 	t, trust := c.trusted[id]
-	me := hello{Name: c.name, Platform: c.platform, Port: c.port, Trust: trust, Pair: manual, Manual: manual}
+	me := hello{Name: c.name, Platform: c.platform, Port: c.port, Trust: trust, Pair: manual, Manual: manual, Away: c.awayIP()}
 	other := c.link != nil && c.link.id != id
 	paused := c.paused
 	c.mu.Unlock()
@@ -207,7 +215,8 @@ func (c *Core) handshake(conn *tls.Conn, caller, manual bool, addr string) (err 
 	if err != nil {
 		return err
 	}
-	l := &Link{id: id, name: you.Name, platform: you.Platform, sess: sess}
+	far := isAway(conn.RemoteAddr().String())
+	l := &Link{id: id, name: you.Name, platform: you.Platform, sess: sess, away: far}
 	l.client = &http.Client{Transport: &http.Transport{
 		DialContext:       func(context.Context, string, string) (net.Conn, error) { return sess.Open() },
 		DisableKeepAlives: true, DisableCompression: true, WriteBufferSize: 256 << 10, ReadBufferSize: 256 << 10,
@@ -216,7 +225,13 @@ func (c *Core) handshake(conn *tls.Conn, caller, manual bool, addr string) (err 
 	old := c.link
 	c.link = l
 	c.paused, c.notice = false, ""
-	if nt := (Trusted{Name: you.Name, Platform: you.Platform, Addr: addr, Control: t.Control}); nt != t || !trust {
+	if far { // keep the address used at home
+		addr = t.Addr
+	}
+	if you.Away == "" {
+		you.Away = t.Away
+	}
+	if nt := (Trusted{Name: you.Name, Platform: you.Platform, Addr: addr, Control: t.Control, Away: you.Away}); nt != t || !trust {
 		c.trusted[id] = nt
 		c.saveTrusted()
 	}

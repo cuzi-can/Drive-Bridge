@@ -22,6 +22,8 @@ func trash(p string) error { return os.RemoveAll(p) }
 
 func openLocal(string) error { return errors.New("not available") }
 
+func shellOpen(string) error { return errors.New("not available") }
+
 func focusRunning(string) bool { return false }
 
 func runWindow(ctx context.Context, _ *Core, _ string) { <-ctx.Done() }

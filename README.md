@@ -26,6 +26,16 @@ and open DriveBridge from your applications menu. It gets its own window if Chro
 
 They reconnect by themselves after that.
 
+## Use it away from home
+
+Paired devices can also share files over the internet, for example with the phone on mobile data. This is off until you switch it on.
+
+1. Press the globe button at the top on both devices, choose **Turn on**, and sign in to [Tailscale](https://tailscale.com) with the same account. It is free for personal use, and the Tailscale app is not needed.
+2. Connect the two once on the same network, so that they learn how to find each other.
+
+After that they connect by themselves from anywhere while DriveBridge is open on both. At home they use the faster direct connection. Files stay encrypted between your devices, also when Tailscale has to pass the data along. Controlling the PC only works on the same network.
+
+To remove a device completely, also delete it in your [Tailscale account](https://login.tailscale.com/admin/machines).
 ## Control the PC from the phone
 
 This works with Windows, and with Linux desktops such as Hyprland and Sway. GNOME and KDE do not support it yet.
@@ -50,7 +60,7 @@ This is off until you switch it on. On the PC, press **Phone control: off** at t
 
 ## How it works
 
-`core/` is a Go program with the pairing, encryption, file operations and interface. It is the whole Windows and Linux app and also runs inside the Android app in `android/`. The devices talk directly to each other over TLS 1.3 on port 47810 (TCP, plus UDP for discovery). No server is involved.
+`core/` is a Go program with the pairing, encryption, file operations and interface. It is the whole Windows and Linux app and also runs inside the Android app in `android/`. The devices talk directly to each other over TLS 1.3 on port 47810 (TCP, plus UDP for discovery). No server is involved, unless you switch on use away from home, which goes through Tailscale.
 
 ## Build
 

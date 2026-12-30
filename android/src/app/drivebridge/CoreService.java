@@ -7,6 +7,8 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.media.MediaScannerConnection;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
@@ -137,9 +139,21 @@ public class CoreService extends Service {
     /** Tells the core about addresses and storage, which native code may not look up itself. */
     private void sendInfo() {
         try {
-            JSONArray nets = new JSONArray();
+            JSONArray nets = new JSONArray(), ifs = new JSONArray();
+            String def = "";
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
+            if (lp != null && lp.getInterfaceName() != null) def = lp.getInterfaceName();
             for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 String nm = n.getName();
+                if (n.isUp() && !n.isLoopback()) {
+                    JSONArray as = new JSONArray();
+                    for (InterfaceAddress a : n.getInterfaceAddresses()) {
+                        String ip = a.getAddress().getHostAddress();
+                        as.put((ip.indexOf('%') < 0 ? ip : ip.substring(0, ip.indexOf('%'))) + "/" + a.getNetworkPrefixLength());
+                    }
+                    ifs.put(new JSONObject().put("name", nm).put("index", n.getIndex()).put("mtu", n.getMTU()).put("addrs", as));
+                }
                 if (!n.isUp() || n.isLoopback() || nm.startsWith("rmnet") || nm.startsWith("ccmni") || nm.startsWith("dummy")) continue;
                 for (InterfaceAddress a : n.getInterfaceAddresses())
                     if (a.getAddress() instanceof Inet4Address)
@@ -156,7 +170,7 @@ public class CoreService extends Service {
                 if (dir == null) continue;
                 roots.put(new JSONObject().put("name", v.isPrimary() ? "Internal storage" : v.getDescription(this)).put("path", dir.getPath()));
             }
-            String info = new JSONObject().put("nets", nets).put("roots", roots).toString();
+            String info = new JSONObject().put("nets", nets).put("roots", roots).put("ifs", ifs).put("def", def).toString();
             if (info.equals(lastInfo) || control == null) return;
             control.write((info + "\n").getBytes(StandardCharsets.UTF_8));
             control.flush();

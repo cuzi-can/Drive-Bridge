@@ -82,6 +82,7 @@ func main() {
 	}
 	go c.discover()
 	go c.autoConnect()
+	go c.resumeAway()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -110,6 +111,8 @@ func readControl(c *Core) {
 		var m struct {
 			Nets  []string
 			Roots []Root
+			Ifs   []androidIf
+			Def   string
 		}
 		if json.Unmarshal([]byte(strings.TrimSpace(sc.Text())), &m) != nil {
 			continue
@@ -119,6 +122,9 @@ func readControl(c *Core) {
 		}
 		if m.Nets != nil {
 			setNets(m.Nets)
+		}
+		if m.Ifs != nil {
+			setInterfaces(m.Ifs, m.Def)
 		}
 		c.changed()
 	}

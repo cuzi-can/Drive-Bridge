@@ -13,6 +13,7 @@
   <img src="/icon.png" alt="" width="28" height="28">
   <strong>DriveBridge</strong>
   <span id="status" role="status"></span>
+  <button id="awaybtn" class="quiet" aria-label="Use away from home" title="Use away from home">🌐</button>
   <button id="ctlopen" class="main" hidden>Control PC</button>
   <button id="ctlallow" aria-pressed="false" hidden></button>
   <button id="disconnect" class="quiet" hidden>Disconnect</button>
@@ -47,6 +48,7 @@
   <div id="cbar"></div>
   <div id="ckeys" hidden></div>
 </div>
+<dialog id="awaydlg" aria-labelledby="awayh"><h2 id="awayh">Use away from home</h2><p id="awaytext"></p><p id="awaylist"></p><div class="row"><button id="awayclose">Close</button><button id="awaygo" class="main"></button></div></dialog>
 <dialog id="dlg"><form method="dialog"><h2></h2><p></p><input autocomplete="off" spellcheck="false" aria-label="Name"><div class="row"><button value="" type="button" class="no"></button><button value="ok" class="yes"></button></div></form></dialog>
 <script src="/app.js"></script>
 </body>
